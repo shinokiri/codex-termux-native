@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -601,6 +602,26 @@ class InstallShTest(unittest.TestCase):
                             self.assertEqual(history.read_bytes(), recorded)
                 finally:
                     fake_ps.unlink()
+
+            mountinfo = Path("/proc/self/mountinfo")
+            if system.sysname == "Linux" and (
+                not os.access(mountinfo, os.R_OK)
+                or not Path("/proc/self/exe").is_symlink()
+                or re.search(rb"(^|[ ,])hidepid=[^0, ]", mountinfo.read_bytes())
+            ):
+                # A restricted process list cannot prove the older release is idle.
+                retained, _ = run_installer_in(
+                    root, "latest", **install_options[VERSION]
+                )
+                self.assertEqual(retained.returncode, 0, retained.stderr)
+                self.assertIn(
+                    "Could not safely inspect old Codex releases", retained.stderr
+                )
+                self.assertTrue(oldest.is_dir())
+                self.assertTrue(previous.is_dir())
+                self.assertEqual((packages / "current").resolve(), current)
+                self.assertEqual(history.read_bytes(), recorded)
+                return
 
             # Start the helper after the first scan but immediately before the
             # retirement rename. The second scan must restore its release.
