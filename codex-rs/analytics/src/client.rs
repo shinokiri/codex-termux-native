@@ -1,3 +1,5 @@
+use crate::event_transport::AnalyticsEventTransport;
+use crate::event_transport::retain_http_events;
 use crate::events::AppServerRpcTransport;
 use crate::events::GuardianReviewAnalyticsResult;
 use crate::events::GuardianReviewTrackContext;
@@ -208,6 +210,7 @@ impl AnalyticsEventsQueue {
         auth_manager: Arc<AuthManager>,
         destination: AnalyticsEventsDestination,
         runtime_auth: Option<(RuntimeAuthSlot, RuntimeAuthMode)>,
+        event_transport: Option<Arc<dyn AnalyticsEventTransport>>,
     ) -> Self {
         let (sender, mut receiver) = mpsc::channel(ANALYTICS_EVENTS_QUEUE_SIZE);
         let product_generation = Arc::new(AtomicU64::new(0));
@@ -251,6 +254,7 @@ impl AnalyticsEventsQueue {
                             events,
                             &thread_products,
                             runtime_auth.as_ref(),
+                            event_transport.as_ref(),
                         )
                         .await;
                         thread_products.register(thread_id, product_sku);
@@ -265,6 +269,7 @@ impl AnalyticsEventsQueue {
                             events,
                             &thread_products,
                             runtime_auth.as_ref(),
+                            event_transport.as_ref(),
                         )
                         .await;
                         let _ = done_tx.send(());
@@ -279,6 +284,7 @@ impl AnalyticsEventsQueue {
                     events,
                     &thread_products,
                     runtime_auth.as_ref(),
+                    event_transport.as_ref(),
                 )
                 .await;
             }
@@ -383,6 +389,28 @@ impl AnalyticsEventsClient {
         )
     }
 
+    /// Installs a host-owned transport for events selected by the host.
+    ///
+    /// The host owns envelope construction, policy, identity refresh, and bounded delivery.
+    /// Disabled analytics and local capture never invoke the transport. Rebinding through
+    /// `for_auth_context` resets it to HTTP so an old actor's transport cannot follow a new actor.
+    pub fn new_with_event_transport(
+        auth_manager: Arc<AuthManager>,
+        base_url: impl Into<ChatgptBaseUrl>,
+        analytics_enabled: Option<bool>,
+        event_transport: Arc<dyn AnalyticsEventTransport>,
+    ) -> Self {
+        Self::new_with_upload_policy(
+            auth_manager,
+            base_url,
+            analytics_enabled,
+            /*runtime_auth*/ None,
+            /*api_key_headers*/ HeaderMap::new(),
+            /*allow_uploads*/ !crate::use_privacy_defaults(analytics_enabled),
+            Some(event_transport),
+        )
+    }
+
     /// Share runtime identity for OpenAI delivery; file capture never authenticates.
     pub fn new_with_runtime(
         auth_manager: Arc<AuthManager>,
@@ -398,6 +426,7 @@ impl AnalyticsEventsClient {
             runtime_auth,
             api_key_headers,
             /*allow_uploads*/ !crate::use_privacy_defaults(analytics_enabled),
+            /*event_transport*/ None,
         )
     }
 
@@ -408,6 +437,7 @@ impl AnalyticsEventsClient {
         runtime_auth: Option<(RuntimeAuthSlot, RuntimeAuthMode)>,
         api_key_headers: HeaderMap,
         allow_uploads: bool,
+        event_transport: Option<Arc<dyn AnalyticsEventTransport>>,
     ) -> Self {
         let request_metadata_enabled = analytics_enabled != Some(false);
         // Android keeps upstream request metadata while uploads default off.
@@ -433,6 +463,7 @@ impl AnalyticsEventsClient {
                 auth_manager,
                 destination,
                 runtime_auth,
+                event_transport,
             )),
             request_metadata_enabled,
         }
@@ -453,6 +484,7 @@ impl AnalyticsEventsClient {
             runtime_auth,
             api_key_headers,
             /*allow_uploads*/ self.is_enabled(),
+            /*event_transport*/ None,
         )
     }
 
@@ -1120,6 +1152,7 @@ async fn send_track_events(
     mut events: Vec<TrackEventRequest>,
     thread_products: &ThreadProducts,
     runtime_auth: Option<&(RuntimeAuthSlot, RuntimeAuthMode)>,
+    event_transport: Option<&Arc<dyn AnalyticsEventTransport>>,
 ) {
     if events.is_empty() {
         return;
@@ -1149,8 +1182,15 @@ async fn send_track_events(
         );
         let product_sku = product_sku.map(str::to_string);
         let runtime_auth = runtime_auth.cloned();
+        let event_transport = event_transport.cloned();
         requests.spawn(async move {
             for events in track_event_request_batches(events) {
+                let events = match (&destination, event_transport.as_deref()) {
+                    (AnalyticsEventsDestination::Http { .. }, Some(transport)) => {
+                        retain_http_events(events, product_sku.as_deref(), transport).await
+                    }
+                    _ => events,
+                };
                 send_track_events_request(
                     &auth,
                     &destination,
