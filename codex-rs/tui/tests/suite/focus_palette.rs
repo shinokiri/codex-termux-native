@@ -14,6 +14,9 @@ use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
 use anyhow::ensure;
+use codex_model_provider_info::OPENAI_PROVIDER_ID;
+use codex_state::SqliteConfig;
+use codex_state::StateRuntime;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
@@ -703,6 +706,23 @@ impl Drop for PtyCodex {
 
 fn contains_bytes(buffer: &[u8], needle: &[u8]) -> bool {
     buffer.windows(needle.len()).any(|window| window == needle)
+}
+
+// Keep first-run database migrations outside the terminal's response window.
+pub(super) async fn prepare_timed_startup(codex_home: &Path, repo_root: &Path) -> Result<()> {
+    write_test_config_with_bundled_models(codex_home, repo_root)?;
+    let sqlite = SqliteConfig::new_for_testing(codex_home.try_into()?);
+    StateRuntime::init(sqlite, OPENAI_PROVIDER_ID.to_owned())
+        .await?
+        .close()
+        .await;
+
+    // An inherited CODEX_SQLITE_HOME must not redirect the child to a different database.
+    let path = codex_home.join("config.toml");
+    let config = std::fs::read_to_string(&path)?;
+    let sqlite_home = serde_json::to_string(codex_home)?;
+    std::fs::write(path, format!("sqlite_home = {sqlite_home}\n{config}"))?;
+    Ok(())
 }
 
 pub(super) fn write_test_config_with_bundled_models(

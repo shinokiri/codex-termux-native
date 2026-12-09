@@ -22,6 +22,18 @@ filter = 'package(codex-cli) & binary(=app_server_daemon_package)'
 slow-timeout = { period = "1m", terminate-after = 2 }
 threads-required = "num-test-threads"
 
+[[profile.default.overrides]]
+# Match the exclusive Linux cases in tui/BUILD.bazel so other PTYs cannot consume the startup reply budget.
+platform = 'cfg(target_os = "linux")'
+filter = '''
+    package(=codex-tui) & binary(=all) & (
+        test(=suite::focus_palette::startup_color_replay::startup_color_reply_consumed_inside_paste_does_not_delay_escape) |
+        test(=suite::focus_palette::startup_idle_escape::startup_color_reply_idle_escape_preserves_open_typing) |
+        test(=suite::focus_palette::startup_idle_escape::startup_color_reply_idle_escape_preserves_x_typing)
+    )
+'''
+threads-required = "num-test-threads"
+
 [profile.default.junit]
 path = "junit.xml"
 
