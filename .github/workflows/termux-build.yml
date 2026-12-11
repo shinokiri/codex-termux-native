@@ -15,6 +15,14 @@ on:
       - "patches/termux-rusty-v8-bindgen.patch"
       - "codex-rs/**"
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Verified Termux release candidate to build"
+        required: true
+        type: choice
+        options:
+          - '32d595208d872126b2c58c56b05dd5b992545f10'
+          - '0c6842ae4f63b556849f297c6140e4aefed38a3d'
   workflow_call:
     inputs:
       source_ref:
@@ -45,6 +53,23 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
+      - name: Verify the exact release checkout and provision runner swap
+        env:
+          RELEASE_SOURCE: '${{ inputs.source_ref }}'
+        run: |
+          actual=$(git rev-parse HEAD)
+          test "$actual" = "$RELEASE_SOURCE"
+          echo "::notice::Android build source $actual"
+          if [ "$(awk '/^SwapTotal:/ { print $2 }' /proc/meminfo)" -lt 12582912 ]; then
+            swapfile="$RUNNER_TEMP/codex-android-build.swap"
+            if sudo fallocate -l 9G "$swapfile" && sudo chmod 600 "$swapfile" && sudo mkswap "$swapfile" && sudo swapon "$swapfile"; then
+              echo "Extra swap active on this runner."
+            else
+              echo "Extra swap unavailable. Using two Cargo build jobs."
+            fi
+          fi
+          free -h
+          df -h "$RUNNER_TEMP"
       - name: Check source preparation retries and package contents
         run: python3 -m unittest discover -s scripts/termux -p 'test_*.py' -v
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
@@ -106,7 +131,7 @@ jobs:
           python3 scripts/termux/build.py codex
           --work-dir "${RUNNER_TEMP}/termux-native"
           --ndk "${ANDROID_HOME}/ndk/${TERMUX_NDK_VERSION}" --sdk "${ANDROID_HOME}"
-          --jobs "${TERMUX_BUILD_JOBS}"
+          --jobs 2
       - name: Check ELF dependencies and package candidate
         run: >-
           python3 scripts/termux/build.py package
