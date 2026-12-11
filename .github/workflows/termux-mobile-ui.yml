@@ -56,6 +56,10 @@ jobs:
           cargo build --locked --profile test -p codex-rmcp-client --bin test_stdio_server
           test -x "$CARGO_BIN_EXE_codex"
           test -x "$CARGO_BIN_EXE_test_stdio_server"
+      - name: Check the versioned terminal preview before the full UI suite
+        run: >-
+          just --set rust_min_stack 25165824 test --locked -p codex-tui --test all
+          -E 'test(suite::focus_palette::sixel_geometry::os_cell_size_repaints_sixel_and_preserves_the_draft)'
       - name: Verify analytics delivery and TUI behavior
         id: tests
         # Match the TUI test stack in codex-rs/tui/BUILD.bazel.
