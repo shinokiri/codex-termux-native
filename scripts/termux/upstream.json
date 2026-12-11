@@ -1,7 +1,7 @@
 {
-  "ref": "rust-v0.175.0",
-  "commit": "e238de1bcd1053af0d24da373a37391f5dd4df63",
-  "latest_release_seen": "rust-v0.175.0",
+  "ref": "rust-v0.177.1",
+  "commit": "68bee04c62461278e97c4b88a9b04770aaa8539b",
+  "latest_release_seen": "rust-v0.177.1",
   "release_revision": 17,
-  "port_commit": "ee5b1e987f0f9fe701df31392bf8151e3af4ac7b"
+  "port_commit": "8a51c7af239e5dfc1ea9c99110ae9a17d6fc439a"
 }

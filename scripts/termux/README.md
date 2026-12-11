@@ -7,7 +7,9 @@ Android's privacy defaults. In this mode inference request metadata retains
 `analytics_enabled=true`, while analytics collection and uploads, built-in
 Statsig, custom OTLP exports and feedback uploads remain disabled. No analytics
 queue, capture file or upload worker is created. Local feedback ZIP saving still
-works.
+works. On an enrolled device, a gateway exporter explicitly required by the
+organization for a given signal uses the upstream gateway authentication path.
+A locally selected gateway follows the Android privacy default.
 
 An explicit `analytics.enabled` value opts into the official interpretation of
 that value, without an additional port-specific switch:
