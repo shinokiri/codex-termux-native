@@ -155,7 +155,8 @@ async fn stream_retry_preserves_deadline_across_delayed_notification() {
 #[test_case::test_case(true, ResponsesStreamRequest::Sampling, CodexErr::Stream("closed".into()), true; "disconnect waits")]
 #[test_case::test_case(true, ResponsesStreamRequest::Sampling, CodexErr::RequestTimeout, true; "connect timeout waits")]
 #[test_case::test_case(false, ResponsesStreamRequest::Sampling, CodexErr::Stream("closed".into()), false; "disabled feature falls back")]
-#[test_case::test_case(true, ResponsesStreamRequest::RemoteCompactionV2, CodexErr::Stream("closed".into()), false; "compaction stays bounded")]
+#[test_case::test_case(true, ResponsesStreamRequest::RemoteCompactionV2(CompactionPhase::PreTurn), CodexErr::Stream("closed".into()), false; "foreground compaction stream falls back")]
+#[test_case::test_case(true, ResponsesStreamRequest::RemoteCompactionV2(CompactionPhase::PostTurn), CodexErr::Stream("closed".into()), false; "post-turn compaction stays bounded")]
 #[tokio::test]
 async fn websocket_waiting_respects_retry_policy(
     unbounded: bool,
@@ -169,6 +170,7 @@ async fn websocket_waiting_respects_retry_policy(
             Vec::new(),
             |config| {
                 config.model_provider.supports_websockets = true;
+                config.model_provider.stream_max_retries = Some(0);
                 if unbounded {
                     config
                         .features
@@ -188,7 +190,6 @@ async fn websocket_waiting_respects_retry_policy(
     tokio::time::pause();
     super::handle_response_stream_error(
         &mut super::ResponsesStreamRetryState::default(),
-        /*max_retries*/ 0,
         error,
         &mut client_session,
         &session,
@@ -211,6 +212,7 @@ async fn websocket_waiting_honors_server_advice_without_resetting_backoff() {
             Vec::new(),
             |config| {
                 config.model_provider.supports_websockets = true;
+                config.model_provider.stream_max_retries = Some(0);
                 config
                     .features
                     .enable(codex_features::Feature::UnboundedConnectionRetries)
@@ -237,7 +239,6 @@ async fn websocket_waiting_honors_server_advice_without_resetting_backoff() {
         let before = tokio::time::Instant::now();
         super::handle_response_stream_error(
             &mut retry_state,
-            /*max_retries*/ 0,
             error,
             &mut client_session,
             &session,
@@ -268,6 +269,7 @@ async fn websocket_waiting_preserves_deadline_across_delayed_notification() {
             Vec::new(),
             |config| {
                 config.model_provider.supports_websockets = true;
+                config.model_provider.stream_max_retries = Some(0);
                 config
                     .features
                     .enable(codex_features::Feature::UnboundedConnectionRetries)
@@ -288,7 +290,6 @@ async fn websocket_waiting_preserves_deadline_across_delayed_notification() {
     let history_guard = session.realtime_history.as_ref().unwrap().lock().await;
     let retry = handle_response_stream_error(
         &mut retry_state,
-        /*max_retries*/ 0,
         CodexErr::Stream("closed".into()).with_retry_after(advice),
         &mut client_session,
         &session,
