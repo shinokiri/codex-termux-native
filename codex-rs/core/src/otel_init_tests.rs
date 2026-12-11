@@ -17,7 +17,11 @@ fn android_privacy_defaults_preserve_only_the_required_gateway_signal() {
 
     assert!(!exporter_allowed(true, &Kind::Gateway, None));
     assert!(exporter_allowed(true, &Kind::Gateway, Some(&Kind::Gateway)));
-    assert!(!exporter_allowed(true, &Kind::Statsig, Some(&Kind::Gateway)));
+    assert!(!exporter_allowed(
+        true,
+        &Kind::Statsig,
+        Some(&Kind::Gateway)
+    ));
     assert!(exporter_allowed(false, &Kind::Statsig, None));
 }
 
