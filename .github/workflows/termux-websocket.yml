@@ -57,7 +57,8 @@ jobs:
         with:
           target: x86_64-unknown-linux-gnu
       - name: Compile core unit and integration tests before running the regression groups
-        run: just test --locked --no-run -p codex-core --lib --test all
+        working-directory: codex-rs
+        run: cargo test --no-run --locked -p codex-core --lib --test all
       - name: Build the Code Mode host used by integration tests
         working-directory: codex-rs
         run: |
