@@ -56,6 +56,8 @@ jobs:
         uses: ./.github/actions/setup-rusty-v8
         with:
           target: x86_64-unknown-linux-gnu
+      - name: Compile core unit and integration tests before running the regression groups
+        run: just test --locked --no-run -p codex-core --lib --test all
       - name: Build the Code Mode host used by integration tests
         working-directory: codex-rs
         run: |
