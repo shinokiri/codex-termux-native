@@ -101,12 +101,24 @@ jobs:
             ${{ runner.temp }}/termux-native/v8-target/aarch64-linux-android/release/gn_out/src_binding.rs
             ${{ runner.temp }}/termux-native/v8-target/aarch64-linux-android/release/gn_out/args.gn
             ${{ runner.temp }}/termux-native/v8-target/aarch64-linux-android/release/gn_out/v8-build.json
+      - name: Make room for Android release linking on the hosted runner
+        run: |
+          swap_kib=$(awk '/^SwapTotal:/ { print $2 }' /proc/meminfo)
+          if (( swap_kib < 12 * 1024 * 1024 )); then
+            swapfile="$RUNNER_TEMP/codex-android-build.swap"
+            if sudo fallocate -l 9G "$swapfile" && sudo chmod 600 "$swapfile" && sudo mkswap "$swapfile" && sudo swapon "$swapfile"; then
+              echo "Extra swap active for Android release linking."
+            else
+              echo "Extra swap unavailable. Continuing with two Cargo build jobs."
+            fi
+          fi
+          free -h
       - name: Build Codex and its code-mode host for Bionic
         run: >-
           python3 scripts/termux/build.py codex
           --work-dir "${RUNNER_TEMP}/termux-native"
           --ndk "${ANDROID_HOME}/ndk/${TERMUX_NDK_VERSION}" --sdk "${ANDROID_HOME}"
-          --jobs "${TERMUX_BUILD_JOBS}"
+          --jobs 2
       - name: Check ELF dependencies and package candidate
         run: >-
           python3 scripts/termux/build.py package
