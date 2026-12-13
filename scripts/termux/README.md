@@ -43,35 +43,29 @@ still sends task context, and account data-use settings remain separate.
 
 ## Release scheduling
 
-`termux-release.yml` checks the latest official stable release and builds only
-when the corresponding Termux package has not been published. Its five-minute
-cron is a requested schedule, not a delivery guarantee. GitHub can delay or drop
-scheduled events; see [GitHub's schedule documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+`termux-release.yml` requests a check for the latest official stable release at
+minute 37 of each hour. It skips the build if the corresponding Termux package
+is already published. GitHub can [delay or drop scheduled events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 
-`termux-upstream.yml` also checks the release scheduler hourly, after a release
-workflow finishes, on relevant pushes, or when dispatched manually. It retains
-`termux-release-schedule.json` as an artifact for 14 days and adds a job summary
-with the most recent scheduled run, observed intervals and links to failed jobs.
-This monitor shares GitHub Actions with the release workflow. It reports gaps
-when it runs; it cannot independently guarantee detection during a GitHub outage.
+`termux-upstream.yml` checks the release scheduler at minute 17 of each hour,
+after a release workflow finishes, on relevant pushes, or on manual dispatch.
+It retains `termux-release-schedule.json` as an artifact for 14 days. The job
+summary lists the latest scheduled run, observed intervals and links to failed
+jobs. Both workflows use GitHub Actions, so an outage can delay the monitor too.
 
-Run the same read-only diagnosis locally:
+Run the same read-only diagnosis locally with the following command.
 
 ```sh
 python3 scripts/termux/check_release_schedule.py --output release-schedule.json
 ```
 
-An existing `GH_TOKEN` is used when provided. Exit status 1 means the workflow is
-disabled, no original scheduled event arrived within the alert threshold, the
-latest scheduled run has an unresolved failure, or GitHub could not be queried.
-The default threshold is 480 minutes (eight hours), configurable with
-`--max-age-minutes`.
-This accommodates the accepted hourly delivery cadence: the September 28, 2026
-audit of 100 scheduled runs found intervals of 111–403 minutes. The threshold
-controls when a scheduling gap becomes an error; the release cron still requests
-a check every five minutes. Unresolved failures, disabled workflows and API
-errors remain errors regardless of this age threshold. A recent queued or
-running release is reported as pending work, without treating it as a failed build.
+The diagnostic uses `GH_TOKEN` when available. It exits with status 1 if no
+scheduled run arrived within the last 480 minutes (eight hours). This default
+allows for GitHub delivery delays. The September 28, 2026 audit of 100 scheduled
+runs found intervals of 111–403 minutes. Use `--max-age-minutes` to change the
+alert threshold. A disabled workflow, an unresolved failure of the latest
+scheduled run or a GitHub API error also returns status 1 regardless of the
+threshold. A recent queued or running release counts as pending.
 
 Only `event=schedule` with its original `created_at` timestamp advances the
 scheduler's clock. A manual check, push-triggered run or retry can confirm release

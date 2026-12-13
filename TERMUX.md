@@ -59,14 +59,14 @@ out the immutable prepared source. `BUILD-INFO.json` records that source commit
 and the official tag's commit; the Actions run's head identifies the controller.
 
 GitHub does not send an upstream repository's `release` event to a fork.
-The workflow therefore checks published releases every five minutes and also
-accepts an `upstream-release` repository dispatch. The scheduled trigger runs
-from `termux/native`, now the fork's default branch. GitHub may delay scheduled
-runs. The workflow uses the repository's built-in GitHub token; no
-OpenAI API key or separate hosting service is needed.
+The release workflow on `termux/native`, the default branch, checks for new
+releases at minute 37 of each hour. GitHub may delay or skip scheduled runs.
+To request an extra check, run the workflow manually or send an
+`upstream-release` repository dispatch. The workflow uses the repository's
+built-in GitHub token and needs no OpenAI API key or separate hosting service.
 
-Each attempted official version/revision has a small `termux-build-*` tag so a
-failed build does not repeat every five minutes. `Retry failed Termux releases`
+A `termux-build-*` tag records each attempted version and revision so later
+scheduled checks skip that build. `Retry failed Termux releases`
 responds to a failed or timed-out release run with at most two failed-job reruns,
 with a one-minute pause before each retry. GitHub retains successful jobs and
 their artifacts, so retrying publication does not compile Android again. A

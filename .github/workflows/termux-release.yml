@@ -27,7 +27,7 @@ on:
   # published stable release; no changed version means no build. Scheduled runs
   # require this file on the fork's default branch.
   schedule:
-    - cron: "3-58/5 * * * *"
+    - cron: "37 * * * *"
 
 permissions:
   contents: read
