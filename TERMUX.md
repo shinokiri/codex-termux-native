@@ -464,7 +464,10 @@ sampling request that still encounters WebSocket stream failures or connection
 timeouts waits and retries WebSockets at 5, 10, 20, 40 and then at most 60 second
 intervals, honoring an explicit server retry delay. Disabling the feature
 restores bounded retries. Terminal API errors retain their existing handling.
-The extended stream retries apply only to foreground sampling.
+The extended stream retries apply only to foreground sampling. For a service
+restart (WebSocket close code 1012), the default policy retries the same user
+input on a fresh socket. With bounded retries, exhausting the fast retry budget
+switches the request to HTTP.
 
 Starting with `rust-v0.178.0`, the upstream client owns fallback, stale socket
 invalidation and recovery. On Android the cooldown is 30 seconds, including

@@ -3,6 +3,7 @@
 use crate::suite::compact::REMOTE_V2_SUMMARY;
 use crate::suite::compact::remote_v2_compaction_response;
 use anyhow::Result;
+use codex_features::Feature;
 use codex_protocol::protocol::Op;
 use core_test_support::responses;
 use core_test_support::responses::ev_completed;
@@ -42,6 +43,7 @@ enum Rejection {
     AfterResponseCreated,
     GoingAway,
     Restart,
+    RestartWithNetworkWait,
 }
 
 struct GenerationRequest {
@@ -59,6 +61,7 @@ struct GenerationRequest {
 #[test_case::test_case(Rejection::AfterResponseCreated, 2, 0; "size_close_after_response_created")]
 #[test_case::test_case(Rejection::GoingAway, 2, 0; "ordinary_close")]
 #[test_case::test_case(Rejection::Restart, 1, 1; "recovery_after_service_restart")]
+#[test_case::test_case(Rejection::RestartWithNetworkWait, 2, 0; "wait_for_service_restart")]
 #[tokio::test]
 async fn retry_transport(
     rejection: Rejection,
@@ -98,10 +101,19 @@ async fn retry_transport(
         .with_config(move |config| {
             config.model_provider.base_url = Some(base_url);
             config.model_provider.supports_websockets = true;
+            // Exercise both the bounded HTTP fallback and the default Termux network wait.
+            if rejection == Rejection::Restart {
+                config
+                    .features
+                    .disable(Feature::UnboundedConnectionRetries)
+                    .expect("disable network wait");
+            }
             config.model_provider.stream_max_retries = Some(
                 if matches!(
                     rejection,
-                    Rejection::Restart | Rejection::OversizedCompaction
+                    Rejection::Restart
+                        | Rejection::RestartWithNetworkWait
+                        | Rejection::OversizedCompaction
                 ) {
                     0
                 } else {
@@ -131,6 +143,20 @@ async fn retry_transport(
         generations.lock().expect("requests").len(),
         expected_ws_generations
     );
+    if rejection == Rejection::RestartWithNetworkWait {
+        let requests = generations.lock().expect("requests");
+        assert_ne!(requests[0].socket, requests[1].socket);
+        assert!(requests[1].body["previous_response_id"].is_null());
+        // Replay may add context previously sent on the warm socket.
+        for request in requests.iter() {
+            let input = request.body["input"].as_array().expect("user input");
+            assert!(
+                input
+                    .iter()
+                    .any(|item| item["content"][0]["text"] == "first")
+            );
+        }
+    }
     if expected_posts == 1 && rejection != Rejection::Restart {
         super::assert_fallback_metric(&test, "websocket_message_too_large", "none");
     }
@@ -258,7 +284,7 @@ async fn serve_connection(
             }
             let code = match rejection {
                 Rejection::GoingAway => CloseCode::Away,
-                Rejection::Restart => CloseCode::Restart,
+                Rejection::Restart | Rejection::RestartWithNetworkWait => CloseCode::Restart,
                 _ => CloseCode::Size,
             };
             socket

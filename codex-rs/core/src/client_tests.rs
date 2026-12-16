@@ -1648,7 +1648,10 @@ async fn websocket_recovery_respects_routing_owner(account_id: &str) -> anyhow::
     let telemetry = test_session_telemetry();
     assert!(session.try_switch_fallback_transport(&telemetry, &CodexErr::Timeout));
     // Simulate the routing token returned by the HTTP response within this turn.
-    session.turn_state.set("first-account-state".into()).unwrap();
+    session
+        .turn_state
+        .set("first-account-state".into())
+        .unwrap();
     if account_id == "second-account" {
         let mut tokens = manager.auth_cached().unwrap().get_token_data()?;
         tokens.id_token.raw_jwt = "e30.e30.signature".into();
