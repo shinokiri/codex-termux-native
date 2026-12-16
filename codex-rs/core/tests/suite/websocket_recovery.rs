@@ -79,7 +79,7 @@ async fn websocket_disconnects_keep_reconnecting_after_fast_retries() -> Result<
     Ok(())
 }
 
-#[test_case::test_case(426; "upgrade rejected")]
+#[cfg_attr(target_os = "android", test_case::test_case(426; "upgrade rejected"))]
 #[test_case::test_case(503; "handshake retries exhausted")]
 #[tokio::test]
 async fn websocket_recovers_after_http_cooldown(status: u16) -> Result<()> {
@@ -128,6 +128,7 @@ async fn websocket_recovers_after_http_cooldown(status: u16) -> Result<()> {
     });
     let test = test_codex()
         .with_config(move |config| {
+            config.model_provider.name = "OpenAI-compatible test provider".to_string();
             config.model_provider.base_url = Some(base_url);
             config.model_provider.supports_websockets = true;
             config.model_provider.stream_max_retries = Some(0);
@@ -147,7 +148,12 @@ async fn websocket_recovers_after_http_cooldown(status: u16) -> Result<()> {
         .to_string();
     // Advance only between completed turns; network I/O runs with the clock resumed.
     tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(31)).await;
+    let cooldown = if cfg!(target_os = "android") {
+        Duration::from_secs(30)
+    } else {
+        Duration::from_mins(5)
+    };
+    tokio::time::advance(cooldown).await;
     tokio::time::resume();
     test.submit_turn("third").await?;
 

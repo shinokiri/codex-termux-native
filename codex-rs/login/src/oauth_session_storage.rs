@@ -37,7 +37,7 @@ fn open_lock_file(codex_home: &Path, name: &str) -> io::Result<File> {
 pub(super) fn try_lock_login(codex_home: &Path, credential_id: &str) -> io::Result<File> {
     let name = secret_name(credential_id)?;
     let file = open_lock_file(codex_home, &format!("{name}.login.lock"))?;
-    match file.try_lock() {
+    match codex_utils_file_lock::try_lock(&file) {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err(io::Error::new(
             io::ErrorKind::WouldBlock,

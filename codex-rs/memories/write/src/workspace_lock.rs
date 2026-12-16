@@ -23,7 +23,7 @@ impl MemoryWorkspaceLock {
             .create(true)
             .truncate(false)
             .open(memory_root.with_extension("lock"))?;
-        match file.try_lock() {
+        match codex_utils_file_lock::try_lock(&file) {
             Ok(()) => Ok(Self { _file: file }),
             Err(TryLockError::WouldBlock) => Err(io::Error::new(
                 io::ErrorKind::WouldBlock,

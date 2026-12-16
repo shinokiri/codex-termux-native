@@ -21,6 +21,7 @@ workspace = true
 [dependencies]
 codex-process-hardening = { workspace = true }
 codex-realtime-webrtc = { workspace = true }
+codex-utils-file-lock = { workspace = true }
 futures = { workspace = true }
 libloading = "=0.8.9"
 rand = { workspace = true }

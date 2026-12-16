@@ -462,24 +462,27 @@ This fork keeps the provider's fast stream retry budget. With the existing
 `unbounded_connection_retries` feature enabled (the default), an interactive
 sampling request that still encounters WebSocket stream failures or connection
 timeouts waits and retries WebSockets at 5, 10, 20, 40 and then at most 60 second
-intervals, honoring an explicit server retry delay. This extends the existing wait-for-network behavior; disabling that
-feature restores bounded retries. Terminal API errors retain their existing
-handling, and internal sessions and remote compaction retain their bounded policy.
+intervals, honoring an explicit server retry delay. Disabling the feature
+restores bounded retries. Terminal API errors retain their existing handling.
+The extended stream retries apply only to foreground sampling.
 
-When HTTP fallback does activate, including an HTTP 426 handshake response, it
-lasts for a 30 second cooldown. The next streaming request then tries WebSockets
-again with fresh connection and incremental-response state, retaining the full
-conversation and the turn's routing token. Active HTTP responses finish normally;
-there is no background probe or automatic request while the conversation is idle.
-A failed recovery can start a new cooldown. Logs record both fallback and the
-subsequent WebSocket recovery attempt. This is a preference, not a guarantee that
-HTTPS is never used.
+Starting with `rust-v0.178.0`, the upstream client owns fallback, stale socket
+invalidation and recovery. On Android the cooldown is 30 seconds, including
+when a proxy rejects the WebSocket upgrade with HTTP 426. A longer server retry
+deadline takes precedence. Other platforms use the upstream five-minute
+cooldown and keep HTTP for the session after an upgrade rejection.
+
+Only a new foreground sampling or compaction request can reopen the socket.
+The client replays the conversation without a previous response ID and keeps
+the turn's routing token only for the same account. Active HTTP requests finish
+normally. No background probe runs while the conversation is idle.
 
 The regression tests cover repeated disconnects beyond the fast retry budget,
 both fallback entry paths, cooldown across turns, successful WebSocket recovery,
 and preservation of replies received over HTTP. They use local mock endpoints
-and no model credentials. The release pipeline runs these checks before building
-an Android release candidate.
+and no model credentials. Linux checks exercise the upstream cooldown and
+session-wide rejection policy. Android checks use the shorter cooldown for
+both rejected upgrades and exhausted handshake retries.
 
 ## Development checks
 
