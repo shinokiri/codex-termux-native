@@ -106,6 +106,36 @@ fn first_acquisition_removes_stale_locks_without_removing_active_locks() {
 }
 
 #[test]
+fn repair_skips_busy_coordination_and_live_writers() {
+    let home = TempDir::new().expect("temp dir");
+    let writer = Arc::new(WriterLockCoordinator::new(home.path()));
+    let repair = Arc::new(WriterLockCoordinator::new(home.path()));
+    let thread_id = ThreadId::default();
+    let coordination = writer.lock_coordination().expect("lock coordination");
+    assert!(matches!(
+        repair.try_acquire_for_repair(thread_id),
+        Err(err) if err.kind() == ErrorKind::WouldBlock
+    ));
+    drop(coordination);
+
+    let owner = writer.acquire(thread_id).expect("acquire writer lock");
+    assert!(matches!(
+        repair.try_acquire_for_repair(thread_id),
+        Err(err) if err.kind() == ErrorKind::WouldBlock
+    ));
+    drop(owner);
+    let guard = repair
+        .try_acquire_for_repair(thread_id)
+        .expect("acquire an idle thread for repair");
+    assert!(matches!(
+        writer.acquire(thread_id),
+        Err(err) if err.kind() == ErrorKind::WouldBlock
+    ));
+    drop(guard);
+    assert!(writer.acquire(thread_id).is_ok());
+}
+
+#[test]
 fn publication_skips_live_writers_and_keeps_coordination_locked() {
     let home = TempDir::new().expect("temp dir");
     let publisher = Arc::new(WriterLockCoordinator::new(home.path()));

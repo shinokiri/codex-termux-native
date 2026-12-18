@@ -59,8 +59,25 @@ impl WriterLockCoordinator {
         } else {
             Self::wait_for_coordination(|| codex_utils_file_lock::try_lock_shared(&file))?;
         }
-        let _coordination_lock = file;
+        self.acquire_thread_lock(thread_id, file)
+    }
 
+    /// A scan can retry later. Skip busy writers and avoid waiting for home coordination
+    /// or sweeping stale locks for each repair candidate.
+    pub(crate) fn try_acquire_for_repair(
+        self: &Arc<Self>,
+        thread_id: ThreadId,
+    ) -> io::Result<WriterLockGuard> {
+        let file = self.open_coordination()?;
+        codex_utils_file_lock::try_lock_shared(&file)?;
+        self.acquire_thread_lock(thread_id, file)
+    }
+
+    fn acquire_thread_lock(
+        self: &Arc<Self>,
+        thread_id: ThreadId,
+        _coordination_lock: File,
+    ) -> io::Result<WriterLockGuard> {
         let path = self.directory.join(format!("{thread_id}.lock"));
         let file = OpenOptions::new()
             .read(true)
