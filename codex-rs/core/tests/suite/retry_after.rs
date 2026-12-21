@@ -2105,7 +2105,7 @@ async fn websocket_reports_first_long_retry(
         vec![json!({
             "type": "error",
             "status": status,
-            "error": {"code": code, "headers": {"Retry-After": "360"}}
+            "error": {"code": code, "headers": {"Retry-After": "374"}}
         })],
     ]])
     .await;
@@ -2123,7 +2123,11 @@ async fn websocket_reports_first_long_retry(
     else {
         unreachable!()
     };
-    assert_eq!(error.message, "Reconnecting... 1/5");
+    if expected == CodexErrorInfo::ServerOverloaded {
+        assert_eq!(error.message, "Reconnecting... 1/5 in 6m 14s");
+    } else {
+        assert_eq!(error.message, "Reconnecting... 1/5");
+    }
     assert_eq!(error.codex_error_info, Some(expected));
 
     test.codex.submit(Op::Interrupt).await?;
