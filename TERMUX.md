@@ -102,6 +102,17 @@ The native update-command regression also covers empty and partial failed
 downloads: neither executes the installer, and both retain curl's exit status.
 The existing daemon tests run in the same job.
 
+## Scheduled updates on Android
+
+The scheduled updater can install the new package while a task runs. It asks
+the managed server to exit only when there are no connected clients, running
+turns, or submissions in progress. A connected window protects an unsent
+draft even between turns. A busy or unresponsive server stays up. The next
+scheduled check can retry the handoff, including for a packaging-only update.
+An older updater already running during the first upgrade still follows its
+original shutdown policy. Explicit updates, restarts and stops retain their
+usual behavior and can interrupt work.
+
 ## Android notifications and terminal title
 
 For native Android notifications, install the matching Termux:API app and the
@@ -112,17 +123,20 @@ following keys to the existing `[tui]` section in `~/.codex/config.toml`.
 [tui]
 notifications = true
 notification_method = "termux"
-notification_condition = "always"
+notification_condition = "unfocused"
 ```
 
 This is opt-in. Replies and questions include a short preview that may appear on
 the lock screen. Approval alerts omit commands and paths. Each thread updates
 its own notification. Review and answer requests inside Codex.
 
-Use `"always"` to receive alerts when working in another Termux session.
-With `"unfocused"`, Codex also checks the Android scheduling group when an
-event arrives. This best-effort hint varies by device and applies to the whole
-app. Unrecognized groups leave terminal focus handling unchanged.
+With `"unfocused"`, the displayed conversation stays quiet while you are
+looking at it. Live replies, questions and approvals for other conversations
+connected to this Codex window can still notify you. Restoring history does
+not trigger a new alert. Codex also checks Android's scheduling group when
+an event arrives. This best-effort hint applies to the whole app and varies
+by device. Some Termux versions do not report switches between terminal
+sessions. Use `"always"` to receive alerts even for the displayed conversation.
 
 If Termux shows frequent title popups while another session is working, set
 `terminal_title = ["thread-name", "project-name"]` under `[tui]`. This keeps

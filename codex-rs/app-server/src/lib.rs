@@ -265,6 +265,21 @@ impl ShutdownState {
         self.forced
     }
 
+    fn request_idle_update(
+        &mut self,
+        has_clients: bool,
+        running: &tokio::sync::watch::Receiver<usize>,
+        admission: &turn_admission::TurnAdmission,
+    ) -> bool {
+        // Even between turns a connected TUI may be composing, steering, or
+        // answering a question. A refusal must not switch it into drain mode.
+        if self.requested || has_clients || !admission.begin_drain_if_idle(running) {
+            return false;
+        }
+        self.requested = true;
+        true
+    }
+
     fn on_signal(
         &mut self,
         signal: ShutdownSignal,
@@ -878,7 +893,9 @@ pub async fn run_main_with_transport_options(
                 socket_path.clone(),
                 transport_event_tx.clone(),
                 transport_shutdown_token.clone(),
-                if cfg!(windows)
+                if cfg!(target_os = "android") && managed_daemon {
+                    DaemonShutdownAccess::IdleOnly
+                } else if cfg!(windows)
                     && std::env::var_os(codex_app_server_transport::DAEMON_SHUTDOWN_SOCKET_ENV)
                         .is_some()
                 {
@@ -1192,6 +1209,17 @@ pub async fn run_main_with_transport_options(
                             continue;
                         }
                         match event {
+                            TransportEvent::DaemonShutdownIfIdle { reply } => {
+                                let idle = managed_daemon
+                                    && !reply.is_closed()
+                                    && recovery_task.as_ref().is_none_or(|task| task.is_finished())
+                                    && shutdown_state.request_idle_update(
+                                        !connections.is_empty(),
+                                        &running_turn_count_rx,
+                                        &processor.turn_admission,
+                                    );
+                                let _ = reply.send(idle);
+                            }
                             TransportEvent::DaemonShutdown => {
                                 shutdown_state.on_signal(ShutdownSignal::Forceable, connections.len(), *running_turn_count_rx.borrow(), &processor.turn_admission);
                             }

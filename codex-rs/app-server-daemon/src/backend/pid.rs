@@ -175,6 +175,33 @@ impl PidBackend {
         self.stop_with_grace(DEFAULT_SHUTDOWN_GRACE_SECONDS).await
     }
 
+    /// Scheduled Termux updates never send termination signals. An idle daemon
+    /// handles its own snapshot and exit. A lost response cannot authorize a kill.
+    pub(crate) async fn stop_if_idle(&self, socket_path: &Path) -> Result<bool> {
+        let PidFileState::Running(record) = self.read_pid_file_state().await? else {
+            return Ok(false);
+        };
+        if !self.record_is_active(&record).await? {
+            return Ok(false);
+        }
+        match crate::client::request_idle_shutdown(socket_path, record.pid).await {
+            Ok(false) => return Ok(false),
+            Err(_) => {
+                // The process may have exited before its final socket write.
+                return Ok(!self.is_starting_or_running().await?);
+            }
+            Ok(true) => {}
+        }
+        let deadline = tokio::time::Instant::now() + STOP_FORCE_TIMEOUT;
+        while self.is_starting_or_running().await? {
+            if tokio::time::Instant::now() >= deadline {
+                return Ok(false);
+            }
+            sleep(STOP_POLL_INTERVAL).await;
+        }
+        Ok(true)
+    }
+
     pub(crate) async fn stop_with_grace(&self, grace_seconds: u32) -> Result<()> {
         loop {
             let Some(record) = self.wait_for_pid_start().await? else {

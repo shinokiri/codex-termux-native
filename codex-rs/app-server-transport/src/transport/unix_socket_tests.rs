@@ -214,6 +214,65 @@ async fn control_socket_acceptor_upgrades_and_forwards_websocket_text_messages_a
 }
 
 #[tokio::test]
+async fn idle_only_socket_requires_its_pid_and_an_application_decision() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let socket_path = test_socket_path(temp_dir.path());
+    let (tx, mut rx) = mpsc::channel(CHANNEL_CAPACITY);
+    let shutdown = CancellationToken::new();
+    let acceptor = start_control_socket_acceptor(
+        socket_path.clone(),
+        tx,
+        shutdown.clone(),
+        DaemonShutdownAccess::IdleOnly,
+        WebSocketCompression::Plain,
+    )
+    .await
+    .expect("managed acceptor");
+    let pid = std::process::id();
+    let url = "ws://localhost/daemon/shutdown";
+    for invalid in [pid.to_string(), "idle:0".to_string()] {
+        let stream = connect_to_socket(socket_path.as_path())
+            .await
+            .expect("connect");
+        let (mut ws, _) = client_async(url, stream).await.expect("upgrade");
+        ws.send(WebSocketMessage::Text(invalid.into()))
+            .await
+            .expect("send");
+        assert!(!matches!(
+            ws.next().await,
+            Some(Ok(WebSocketMessage::Text(_)))
+        ));
+        assert!(rx.try_recv().is_err());
+    }
+    for accept in [false, true] {
+        let stream = connect_to_socket(socket_path.as_path())
+            .await
+            .expect("connect");
+        let (mut ws, _) = client_async(url, stream).await.expect("upgrade");
+        let request = format!("idle:{pid}");
+        ws.send(WebSocketMessage::Text(request.clone().into()))
+            .await
+            .expect("send");
+        let Some(TransportEvent::DaemonShutdownIfIdle { reply }) =
+            timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .expect("request")
+        else {
+            panic!("expected an idle request, never an unconditional shutdown");
+        };
+        reply.send(accept).expect("reply");
+        let expected = if accept { request } else { "busy".to_string() };
+        assert_eq!(
+            ws.next().await.expect("response").expect("read"),
+            WebSocketMessage::Text(expected.into())
+        );
+        assert!(rx.try_recv().is_err());
+    }
+    shutdown.cancel();
+    acceptor.await.expect("acceptor shutdown");
+}
+
+#[tokio::test]
 async fn shutdown_is_only_accepted_on_managed_local_socket_for_its_own_pid() {
     let temp_dir = tempfile::TempDir::new().expect("temp dir");
     let socket_path = test_socket_path(temp_dir.path());

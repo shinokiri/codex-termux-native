@@ -652,13 +652,16 @@ async fn update_once(
             "trigger": if trigger == UpdateTrigger::Scheduled { "scheduled" } else { "manual" },
         }),
     );
+    let idle_only = cfg!(target_os = "android") && trigger == UpdateTrigger::Scheduled;
     let restart_mode = match trigger {
         UpdateTrigger::Cli | UpdateTrigger::Manual | UpdateTrigger::RestoreProduction(_) => {
             RestartMode::IfBinaryOrVersionChanged
         }
-        // Updater adoption does not imply daemon replacement.
+        // A busy Termux server can still run the previous packaging revision
+        // after the updater adopts a release with the same upstream version.
         UpdateTrigger::Scheduled
-            if executable_identity(&managed_codex_bin).await? != *running_updater_identity =>
+            if idle_only
+                || executable_identity(&managed_codex_bin).await? != *running_updater_identity =>
         {
             RestartMode::IfBinaryOrVersionChanged
         }
@@ -670,7 +673,7 @@ async fn update_once(
             return Ok((UpdateLoopControl::Stop, None));
         }
         match daemon
-            .try_restart_if_running(restart_mode, &managed_codex_bin, &package_root)
+            .try_restart_if_running(restart_mode, &managed_codex_bin, &package_root, idle_only)
             .await?
         {
             RestartIfRunningOutcome::Busy => {

@@ -607,6 +607,7 @@ impl Daemon {
         mode: RestartMode,
         managed_codex_bin: &Path,
         package_root: &Path,
+        idle_only: bool,
     ) -> Result<RestartIfRunningOutcome> {
         let operation_lock = self.open_operation_lock_file().await?;
         if !try_lock_file(&operation_lock)? {
@@ -635,7 +636,9 @@ impl Daemon {
             let mode = if mode == RestartMode::IfBinaryOrVersionChanged {
                 let managed_identity =
                     managed_install::executable_identity(managed_codex_bin).await?;
-                if backend.running_executable_identity().await?.as_ref() == Some(&managed_identity)
+                let running_identity = backend.running_executable_identity().await?;
+                if running_identity.as_ref() == Some(&managed_identity)
+                    || (idle_only && running_identity.is_none())
                 {
                     RestartMode::IfVersionChanged
                 } else {
@@ -653,25 +656,34 @@ impl Daemon {
                 RestartDecision::Restart => {
                     #[cfg(windows)]
                     backend::windows::ensure_detached_launch(managed_codex_bin)?;
-                    if let Err(err) = thread_recovery::discard_pending(self) {
-                        let _ = stderr_writer().write_all(format!(
-                            "warning: failed to clear stale daemon recovery before update: {err}\n"
-                        ).as_bytes());
+                    if idle_only {
+                        // A deferred update must leave both admission and recovery data intact.
+                        if info.is_none() || !backend.stop_if_idle(&self.socket_path).await? {
+                            diagnostics::event("restart_deferred", ());
+                            return Ok(RestartIfRunningOutcome::NotReady);
+                        }
+                        diagnostics::event("idle_shutdown_complete", ());
+                    } else {
+                        if let Err(err) = thread_recovery::discard_pending(self) {
+                            let _ = stderr_writer().write_all(format!(
+                                "warning: failed to clear stale daemon recovery before update: {err}\n"
+                            ).as_bytes());
+                        }
+                        diagnostics::event(
+                            "restart_requested",
+                            serde_json::json!({
+                                    "shutdownGraceSeconds": settings.shutdown_grace_seconds,
+                            }),
+                        );
+                        let started = std::time::Instant::now();
+                        diagnostics::result(
+                            "shutdown",
+                            started,
+                            backend
+                                .stop_with_grace(settings.shutdown_grace_seconds)
+                                .await,
+                        )?;
                     }
-                    diagnostics::event(
-                        "restart_requested",
-                        serde_json::json!({
-                                "shutdownGraceSeconds": settings.shutdown_grace_seconds,
-                        }),
-                    );
-                    let started = std::time::Instant::now();
-                    diagnostics::result(
-                        "shutdown",
-                        started,
-                        backend
-                            .stop_with_grace(settings.shutdown_grace_seconds)
-                            .await,
-                    )?;
                     let started = std::time::Instant::now();
                     diagnostics::result(
                         "replacement_launch",

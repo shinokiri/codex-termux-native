@@ -181,6 +181,10 @@ impl FromStr for AppServerTransport {
 pub enum TransportEvent {
     /// Accepted on the managed local control socket, outside JSON-RPC.
     DaemonShutdown,
+    /// The application loop alone can atomically check for ongoing work and close admission.
+    DaemonShutdownIfIdle {
+        reply: tokio::sync::oneshot::Sender<bool>,
+    },
     ConnectionOpened {
         connection_id: ConnectionId,
         origin: ConnectionOrigin,

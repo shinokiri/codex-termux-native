@@ -1701,7 +1701,12 @@ See the Codex keymap documentation for supported actions and examples."
         } else {
             // Leave the hint for stderr if startup fails or the user exits from Agents.
             let mut awaiting_first_chat = true;
+            let mut termux = super::termux_notifications::BackgroundNotifications::default();
             loop {
+                // A native notification must not wait for a draw or the dismissal of an overlay.
+                if tui.uses_termux_notifications() {
+                    app.chat_widget.maybe_post_pending_notification(tui);
+                }
                 if awaiting_first_chat && app.ready_for_migration_hint() {
                     awaiting_first_chat = false;
                     if let Some(hint) = crate::startup_recovery::take_migration_hint() {
@@ -2253,6 +2258,9 @@ See the Codex keymap documentation for supported actions and examples."
                                 backends.defer_side_startup(event);
                             }
                             Some(event) if owner != displayed_owner || !app.reconnect.offline => {
+                                if tui.uses_termux_notifications() && event.backend_id == owner {
+                                    termux.observe(&app, tui, &event);
+                                }
                                 if matches!(&event.event, codex_app_server_client::AppServerEvent::Disconnected { .. }) {
                                     app.disconnect_backend(owner);
                                     app.cancel_dynamic_tools_for_backend(owner);

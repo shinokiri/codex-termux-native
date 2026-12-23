@@ -61,6 +61,17 @@ pub(crate) enum UserMessageSubmissionFailure {
 
 impl UserMessageSubmissionFailure {
     fn conventional(error: Report, intent: CloudSubmissionIntent) -> Self {
+        // The daemon explicitly refused admission. Keep the draft for review,
+        // including a question answer sent as a steer on an existing turn.
+        if cfg!(target_os = "android")
+            && matches!(error.downcast_ref::<TypedRequestError>(),
+                Some(TypedRequestError::Server { source, .. })
+                    if super::is_server_shutting_down_error(source))
+        {
+            return Self::Rejected(Report::msg(
+                "Server restarting. Message not sent. Retry after reconnecting.",
+            ));
+        }
         if intent == CloudSubmissionIntent::UseKnownTurn
             || super::model_provider_error(&error).is_some()
         {

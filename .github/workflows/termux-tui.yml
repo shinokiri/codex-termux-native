@@ -56,6 +56,7 @@ jobs:
           or (package(codex-tui) and
             (test(session_resume::tests::) or test(update_action::tests::)
               or test(update_versions::tests::) or test(updates_cache::tests::)
+              or test(termux_)
               or test(standalone_unix_update_available_history_cell_snapshot)))'
           # Keep the same build targets and features; fail if no popup tests run.
           just test "${test_args[@]}" -E 'test(update_prompt::tests::)'
@@ -70,8 +71,8 @@ jobs:
         run: just test --locked -p codex-exec-server-cli
       - name: Test compressed protocol exports and feedback archives
         run: just test --locked -p codex-app-server-protocol -p codex-feedback --lib
-      - name: Test remote-control preferences and daemon lock contention
-        run: just test --locked -p codex-app-server --lib -E 'test(remote_control_processor_tests::)'
+      - name: Test remote control, daemon lock contention and idle updates
+        run: just test --locked -p codex-app-server --lib -E 'test(remote_control_processor_tests::) or test(idle_update_)'
       - name: Check update-channel helpers with Clippy
         run: just fix -p codex-install-context -p codex-app-server-daemon -p codex-app-server-transport --locked --lib
       - name: Check generated changes

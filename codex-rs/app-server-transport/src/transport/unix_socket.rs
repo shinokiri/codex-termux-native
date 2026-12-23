@@ -41,6 +41,8 @@ const MAX_UNFRAGMENTED_MESSAGE_BYTES_HEADER: &str =
 pub enum DaemonShutdownAccess {
     Disabled,
     Managed,
+    /// A Termux scheduled update can only request a conditional local restart.
+    IdleOnly,
 }
 
 pub async fn start_control_socket_acceptor(
@@ -195,7 +197,7 @@ async fn run_control_socket_acceptor(
                 |request: &tokio_tungstenite::tungstenite::handshake::server::Request,
                  mut response: HandshakeResponse| {
                     if request.uri().path() == "/daemon/shutdown" {
-                        if !matches!(daemon_shutdown_access, DaemonShutdownAccess::Managed) {
+                        if matches!(daemon_shutdown_access, DaemonShutdownAccess::Disabled) {
                             let mut rejection = Response::new(Some("unmanaged server".to_string()));
                             *rejection.status_mut() = StatusCode::FORBIDDEN;
                             return Err(rejection);
@@ -232,7 +234,11 @@ async fn run_control_socket_acceptor(
                 }
             };
             if shutdown_request {
-                run_daemon_shutdown(websocket_stream, transport_event_tx).await;
+                if matches!(daemon_shutdown_access, DaemonShutdownAccess::IdleOnly) {
+                    run_idle_shutdown(websocket_stream, transport_event_tx).await;
+                } else {
+                    run_daemon_shutdown(websocket_stream, transport_event_tx).await;
+                }
                 return;
             }
             let (websocket_writer, websocket_reader) = websocket_stream.split();
@@ -246,6 +252,36 @@ async fn run_control_socket_acceptor(
         });
     }
     info!("control socket acceptor shutting down");
+}
+
+// Keep the existing unconditional shutdown command unavailable on Android.
+// The control connection is never registered as an interactive session.
+async fn run_idle_shutdown(
+    mut websocket: tokio_tungstenite::WebSocketStream<UnixStream>,
+    transport_event_tx: mpsc::Sender<TransportEvent>,
+) {
+    let request = format!("idle:{}", std::process::id());
+    if !matches!(websocket.next().await, Some(Ok(Message::Text(text))) if text == request) {
+        return;
+    }
+    let (reply, result) = tokio::sync::oneshot::channel();
+    let accepted = if transport_event_tx
+        .try_send(TransportEvent::DaemonShutdownIfIdle { reply })
+        .is_ok()
+    {
+        tokio::select! {
+            _ = websocket.next() => return,
+            result = result => result.unwrap_or(false),
+        }
+    } else {
+        false
+    };
+    let response = if accepted {
+        request
+    } else {
+        "busy".to_string()
+    };
+    let _ = websocket.send(Message::Text(response.into())).await;
 }
 
 async fn run_daemon_shutdown(

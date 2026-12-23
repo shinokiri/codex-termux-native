@@ -68,6 +68,25 @@ impl TurnAdmission {
             .closed = true;
     }
 
+    /// Check the count while holding the admission lock. A submitter publishes a
+    /// running turn before dropping its permit, and no new permit can slip in.
+    pub(crate) fn begin_drain_if_idle(&self, running: &watch::Receiver<usize>) -> bool {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.closed
+            || state.paused
+            || state.active != 0
+            || running.has_changed().is_err()
+            || *running.borrow() != 0
+        {
+            return false;
+        }
+        state.closed = true;
+        true
+    }
+
     pub(crate) fn subscribe_active(&self) -> watch::Receiver<usize> {
         self.active_tx.subscribe()
     }

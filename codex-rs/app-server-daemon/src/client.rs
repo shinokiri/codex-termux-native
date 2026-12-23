@@ -74,6 +74,29 @@ async fn connect_at(socket_path: &Path, url: &str) -> Result<WebSocketStream<Uni
     Ok(websocket)
 }
 
+/// A busy server keeps accepting input. Older servers reject this private
+/// control command; the updater must not fall back to sending a signal.
+pub(crate) async fn request_idle_shutdown(socket_path: &Path, pid: u32) -> Result<bool> {
+    timeout(CONTROL_SOCKET_RESPONSE_TIMEOUT, async {
+        let mut websocket = connect_at(socket_path, "ws://localhost/daemon/shutdown").await?;
+        let request = format!("idle:{pid}");
+        websocket
+            .send(Message::Text(request.clone().into()))
+            .await?;
+        let response = websocket
+            .next()
+            .await
+            .context("missing idle update response")??;
+        match response {
+            Message::Text(text) if text == request => Ok(true),
+            Message::Text(text) if text == "busy" => Ok(false),
+            _ => anyhow::bail!("unexpected idle update response"),
+        }
+    })
+    .await
+    .context("timed out requesting an idle update")?
+}
+
 #[cfg(windows)]
 pub(crate) async fn request_shutdown(socket_path: &Path, pid: u32) -> Result<()> {
     timeout(CONTROL_SOCKET_RESPONSE_TIMEOUT, async {

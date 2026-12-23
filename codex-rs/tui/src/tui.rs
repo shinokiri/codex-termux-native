@@ -1292,7 +1292,25 @@ impl Tui {
         message: &str,
         thread_id: Option<codex_protocol::ThreadId>,
     ) -> bool {
-        let terminal_focused = self.is_terminal_focused();
+        self.notify_with_focus(message, thread_id, self.is_terminal_focused())
+    }
+
+    /// A different thread is out of view even in a focused Termux window.
+    pub(crate) fn notify_background_thread(
+        &mut self,
+        message: &str,
+        thread_id: codex_protocol::ThreadId,
+    ) -> bool {
+        self.uses_termux_notifications()
+            && self.notify_with_focus(message, Some(thread_id), /*terminal_focused*/ false)
+    }
+
+    fn notify_with_focus(
+        &mut self,
+        message: &str,
+        thread_id: Option<codex_protocol::ThreadId>,
+        terminal_focused: bool,
+    ) -> bool {
         let Some(backend) = self.notification_backend.as_mut() else {
             return false;
         };

@@ -16,6 +16,42 @@ use codex_utils_absolute_path::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
 
 #[test]
+fn idle_update_preserves_connected_clients_turns_and_in_flight_steers() {
+    let admission = TurnAdmission::default();
+    let (count, running) = tokio::sync::watch::channel(2_usize);
+    let mut shutdown = ShutdownState::default();
+
+    assert!(!shutdown.request_idle_update(/*has_clients*/ true, &running, &admission));
+    let steer = admission.admit().expect("server should still accept input");
+    count.send_replace(0);
+    assert!(!shutdown.request_idle_update(/*has_clients*/ false, &running, &admission));
+    count.send_replace(1);
+    drop(steer);
+    assert!(!shutdown.request_idle_update(/*has_clients*/ false, &running, &admission));
+    count.send_replace(0);
+    assert!(!shutdown.request_idle_update(/*has_clients*/ true, &running, &admission));
+    assert!(!shutdown.requested());
+    assert!(shutdown.request_idle_update(/*has_clients*/ false, &running, &admission));
+    assert!(shutdown.requested());
+    assert!(!shutdown.forced());
+    assert!(admission.admit().is_err());
+    assert!(!shutdown.request_idle_update(/*has_clients*/ false, &running, &admission));
+}
+
+#[tokio::test]
+async fn idle_update_defers_during_pause_or_when_turn_count_is_unknown() {
+    let admission = TurnAdmission::default();
+    let (count, running) = tokio::sync::watch::channel(0_usize);
+    let mut shutdown = ShutdownState::default();
+    let pause = admission.pause().await.expect("pause");
+    assert!(!shutdown.request_idle_update(/*has_clients*/ false, &running, &admission));
+    drop(pause);
+    drop(count);
+    assert!(!shutdown.request_idle_update(/*has_clients*/ false, &running, &admission));
+    assert!(admission.admit().is_ok());
+}
+
+#[test]
 fn shutdown_waits_for_admitted_requests_but_force_remains_available() {
     let admission = TurnAdmission::default();
     let active = admission.subscribe_active();

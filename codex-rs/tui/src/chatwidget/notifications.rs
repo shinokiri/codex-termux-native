@@ -44,9 +44,11 @@ pub(crate) enum Notification {
 impl Notification {
     // The Android lock screen can expose notification text. Keep commands, paths
     // and server names out of approval previews.
-    fn termux_preview(&self) -> String {
+    pub(crate) fn termux_preview(&self) -> String {
         match self {
-            Self::AgentTurnComplete { .. } => format!("Reply ready · {}", self.display()),
+            Self::AgentTurnComplete { response } => {
+                Self::agent_turn_preview(response).unwrap_or_else(|| "Reply ready".to_string())
+            }
             Self::PlanModePrompt { title } | Self::AsyncQuestion { title } => {
                 format!("Question · {title}")
             }
@@ -112,14 +114,14 @@ impl Notification {
         }
     }
 
-    pub(super) fn allowed_for(&self, settings: &Notifications) -> bool {
+    pub(crate) fn allowed_for(&self, settings: &Notifications) -> bool {
         match settings {
             Notifications::Enabled(enabled) => *enabled,
             Notifications::Custom(allowed) => allowed.iter().any(|a| a == self.type_name()),
         }
     }
 
-    pub(super) fn agent_turn_preview(response: &str) -> Option<String> {
+    pub(crate) fn agent_turn_preview(response: &str) -> Option<String> {
         let mut normalized = String::new();
         for part in response.split_whitespace() {
             if !normalized.is_empty() {
@@ -135,7 +137,7 @@ impl Notification {
         }
     }
 
-    pub(super) fn user_input_request_summary(
+    pub(crate) fn user_input_request_summary(
         questions: &[codex_app_server_protocol::ToolRequestUserInputQuestion],
     ) -> Option<String> {
         let first_question = questions.first()?;
@@ -164,7 +166,11 @@ mod tests {
         let reply = Notification::AgentTurnComplete {
             response: "Tests\n passed".to_string(),
         };
-        assert_eq!(reply.termux_preview(), "Reply ready · Tests passed");
+        assert_eq!(reply.termux_preview(), "Tests passed");
+        let empty = Notification::AgentTurnComplete {
+            response: "  ".to_string(),
+        };
+        assert_eq!(empty.termux_preview(), "Reply ready");
         for question in [
             Notification::AsyncQuestion {
                 title: "继续吗？".into(),
