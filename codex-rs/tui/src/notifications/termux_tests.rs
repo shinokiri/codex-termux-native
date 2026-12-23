@@ -1,8 +1,17 @@
 use super::*;
+#[cfg(unix)]
+use codex_protocol::ThreadId;
 use pretty_assertions::assert_eq;
 
 #[test]
 fn termux_previews_are_short_single_lines() {
+    assert_eq!(title(None), "Codex");
+    assert_eq!(title(Some(" \u{7}\u{202e} ")), "Codex");
+    assert_eq!(title(Some(" 会话\n 标题 ")), "会话 标题");
+    assert_eq!(
+        title(Some(&"字".repeat(100))),
+        format!("{}...", "字".repeat(61))
+    );
     assert_eq!(preview(" 完成\n\t✅\u{7}\u{202e}  "), "完成 ✅");
     assert_eq!(
         preview(&"字".repeat(200)),
@@ -58,7 +67,8 @@ async fn termux_delivers_literal_preview_only_on_stdin() -> io::Result<()> {
     use std::os::unix::fs::symlink;
 
     let tmp = tempfile::tempdir()?;
-    let bin = tmp.path();
+    let bin = &tmp.path().join("bin");
+    fs::create_dir(bin)?;
     symlink("/usr/bin/timeout", bin.join("timeout"))?;
     let script = bin.join("termux-notification");
     fs::write(
@@ -67,7 +77,18 @@ async fn termux_delivers_literal_preview_only_on_stdin() -> io::Result<()> {
     )?;
     fs::set_permissions(&script, fs::Permissions::from_mode(0o700))?;
     let body = "回复 $(echo test) --action 'noop' $HOME";
-    deliver(bin, "codex-thread", body, /*action*/ None).await?;
+    let mut context = NotificationContext::default();
+    let requests = OnceCell::new();
+    deliver(
+        bin,
+        "codex-thread",
+        &context,
+        body,
+        /*action*/ None,
+        &requests,
+    )
+    .await?;
+    assert!(requests.get().is_none());
     assert_eq!(
         fs::read_to_string(bin.join("termux-notification.args"))?,
         "--id\ncodex-thread\n--title\nCodex\n"
@@ -77,14 +98,64 @@ async fn termux_delivers_literal_preview_only_on_stdin() -> io::Result<()> {
         body
     );
     let action = "open one conversation";
-    deliver(bin, "codex-thread", body, Some(action)).await?;
+    let name = "会话 $(echo test) --action 'noop'";
+    context.thread_name = Some(name.into());
+    context.kind = NotificationKind::Question;
+    deliver(
+        bin,
+        "codex-thread",
+        &context,
+        body,
+        Some(action),
+        &OnceCell::new(),
+    )
+    .await?;
     assert_eq!(
         fs::read_to_string(bin.join("termux-notification.args"))?,
-        format!("--id\ncodex-thread\n--title\nCodex\n--action\n{action}\n")
+        format!("--id\ncodex-thread\n--title\n{name}\n--icon\nhelp_outline\n--action\n{action}\n")
     );
     assert_eq!(
         fs::read_to_string(bin.join("termux-notification.body"))?,
         body
+    );
+    let api = tmp.path().join("libexec/termux-api");
+    fs::create_dir(tmp.path().join("libexec"))?;
+    fs::write(bin.join("termux-notification-channel"), "")?;
+    fs::write(
+        &api,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$0.args\"\necho 'Created channel with id \"codex-requests\" and name \"Codex requests\".'\n",
+    )?;
+    fs::set_permissions(&api, fs::Permissions::from_mode(0o700))?;
+    for (kind, icon) in [
+        (NotificationKind::Question, "help_outline"),
+        (NotificationKind::Approval, "security"),
+    ] {
+        context.kind = kind;
+        deliver(bin, "codex-thread", &context, body, Some(action), &requests).await?;
+        assert_eq!(
+            fs::read_to_string(bin.join("termux-notification.args"))?,
+            format!(
+                "--id\ncodex-thread\n--title\n{name}\n--icon\n{icon}\n--channel\ncodex-requests\n--action\n{action}\n"
+            )
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("libexec/termux-api.args"))?,
+        "NotificationChannel\n--es\nid\ncodex-requests\n--es\nname\nCodex requests\n--es\npriority\nhigh\n"
+    );
+    context.kind = NotificationKind::Reply;
+    deliver(
+        bin,
+        "codex-thread",
+        &context,
+        body,
+        /*action*/ None,
+        &requests,
+    )
+    .await?;
+    assert_eq!(
+        fs::read_to_string(bin.join("termux-notification.args"))?,
+        format!("--id\ncodex-thread\n--title\n{name}\n")
     );
     Ok(())
 }

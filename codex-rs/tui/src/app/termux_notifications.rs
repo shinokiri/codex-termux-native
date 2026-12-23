@@ -59,7 +59,23 @@ impl BackgroundNotifications {
             return;
         }
         if notification.allowed_for(settings) {
-            tui.notify_background_thread(&notification.termux_preview(), key.thread_id);
+            // Look up the sender, never the selected conversation. Overview metadata
+            // is keyed by id alone, so verify its owner before using it as a fallback.
+            let name = app
+                .thread_views
+                .get(key)
+                .and_then(|view| view.chat_widget.thread_name())
+                .or_else(|| {
+                    if app.thread_backend_id(key.thread_id) == Some(key.backend_id) {
+                        app.threads.overview.listed(key.thread_id)?.name.clone()
+                    } else {
+                        None
+                    }
+                });
+            tui.notify_background_thread(
+                &notification.termux_preview(),
+                notification.context(Some(key.thread_id), name),
+            );
         }
     }
 
@@ -76,8 +92,7 @@ impl BackgroundNotifications {
                 let alert = match request.as_ref() {
                     ServerRequest::ToolRequestUserInput { params, .. } => {
                         Notification::PlanModePrompt {
-                            title: Notification::user_input_request_summary(&params.questions)
-                                .unwrap_or_else(|| "Question requested".to_string()),
+                            title: Notification::termux_input_title(&params.questions),
                         }
                     }
                     ServerRequest::CommandExecutionRequestApproval { .. }
@@ -108,16 +123,10 @@ impl BackgroundNotifications {
                     let key = owner.thread(id);
                     if let Some(first) = questions.as_deref().and_then(|q| q.first()) {
                         self.remember(key, &item.turn_id, LastMessage::Question);
-                        let title = first.title.trim();
-                        let title = if title.is_empty() {
-                            "Question requested"
-                        } else {
-                            title
-                        };
                         (
                             key,
                             Notification::AsyncQuestion {
-                                title: truncate_text(title, /*max_graphemes*/ 30),
+                                title: first.title.clone(),
                             },
                         )
                     } else {
@@ -198,7 +207,8 @@ fn reply_preview(item: &ThreadItemPayload, cwd: &Path) -> Option<String> {
         return None;
     }
     let message = parse_assistant_markdown(text, cwd);
-    Notification::agent_turn_preview(&message.visible_markdown)
+    let body = message.visible_markdown.trim();
+    (!body.is_empty()).then(|| truncate_text(body, /*max_graphemes*/ 4096))
 }
 
 #[cfg(test)]

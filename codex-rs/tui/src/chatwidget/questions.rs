@@ -184,6 +184,12 @@ impl ChatWidget {
         let added_count = self.bottom_pane.question_editor().unanswered_count() - previous_count;
         if added_count > 0 {
             let title = match questions {
+                [first, ..]
+                    if self.local_settings.tui.notification_settings.method
+                        == codex_config::types::NotificationMethod::Termux =>
+                {
+                    first.title.clone()
+                }
                 [question] if !question.title.trim().is_empty() => {
                     truncate_text(question.title.trim(), /*max_graphemes*/ 30)
                 }

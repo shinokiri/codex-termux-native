@@ -99,6 +99,9 @@ pub(super) async fn run(
     };
     let binary = release.join(entrypoint);
     let version = managed_install::managed_codex_version(&binary).await?;
+    #[cfg(target_os = "android")]
+    crate::prepare_install::termux::verify_migration_release(&release, &version)?;
+    #[cfg(not(target_os = "android"))]
     anyhow::ensure!(
         name.to_string_lossy().starts_with(&format!("{version}-")),
         "prepared daemon version does not match its release"

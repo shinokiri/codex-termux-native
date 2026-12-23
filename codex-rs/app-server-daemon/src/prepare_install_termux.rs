@@ -1,4 +1,4 @@
-//! Keep the Termux packaging revision when seeding a daemon from its CLI package.
+//! Validate Termux packaging revisions when seeding or migrating a daemon.
 
 use std::path::Path;
 
@@ -33,6 +33,19 @@ pub(super) fn release_version(source: &Path, cli_version: &str) -> Result<Option
         "Termux package revision does not match its CLI version"
     );
     Ok(Some(version))
+}
+
+// The CLI reports the upstream version. The selected Android directory also
+// includes the packaging revision recorded in BUILD-INFO.json.
+pub(crate) fn verify_migration_release(release: &Path, cli_version: &str) -> Result<()> {
+    let version = release_version(release, cli_version)?
+        .context("prepared daemon has no Termux release version")?;
+    let expected = format!("{version}-aarch64-linux-android");
+    anyhow::ensure!(
+        release.file_name().and_then(|name| name.to_str()) == Some(expected.as_str()),
+        "prepared daemon version does not match its release"
+    );
+    Ok(())
 }
 
 #[cfg(test)]

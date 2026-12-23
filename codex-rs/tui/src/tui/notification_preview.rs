@@ -7,7 +7,7 @@ impl Tui {
     pub(crate) fn notify_test(&mut self, message: &str) -> bool {
         let condition = self.notification_condition;
         self.notification_condition = NotificationCondition::Always;
-        let sent = self.notify(message, /*thread_id*/ None);
+        let sent = self.notify(message, Default::default());
         self.notification_condition = condition;
         sent
     }

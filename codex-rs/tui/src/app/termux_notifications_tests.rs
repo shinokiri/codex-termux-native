@@ -65,13 +65,20 @@ fn termux_routes_live_questions_and_private_approvals_to_the_hidden_thread() {
     let key = BackendId::new().thread(ThreadId::new());
     let other = key.backend_id.thread(ThreadId::new());
     let cwd = Path::new("/");
-    let question = message(key, "", Some("继续吗？"));
+    let question = message(
+        key,
+        "",
+        Some("是否继续运行 `codex update --prune` 并清理旧版本？"),
+    );
     assert!(alerts.background_alert(&question, Some(key), cwd).is_none());
     let (target, alert) = alerts
         .background_alert(&question, Some(other), cwd)
         .expect("live question");
     assert_eq!(target, key);
-    assert_eq!(alert.termux_preview(), "Question · 继续吗？");
+    assert_eq!(
+        alert.termux_preview(),
+        "是否继续运行 codex update --prune 并清理旧版本？"
+    );
     assert!(
         alerts
             .background_alert(&finish(key, TurnStatus::Completed), Some(other), cwd)
@@ -95,10 +102,7 @@ fn termux_routes_live_questions_and_private_approvals_to_the_hidden_thread() {
         .background_alert(&approval, Some(other), cwd)
         .expect("approval");
     assert_eq!(target, key);
-    assert_eq!(
-        alert.termux_preview(),
-        "Approval needed · Review the request in Codex"
-    );
+    assert_eq!(alert.termux_preview(), "Approval needed");
 }
 
 #[test]
@@ -107,7 +111,7 @@ fn termux_keeps_previews_separate_and_checks_visibility_at_completion() {
     let a = BackendId::new().thread(ThreadId::new());
     let b = BackendId::new().thread(a.thread_id);
     let cwd = Path::new("/");
-    for (key, text) in [(a, "answer A"), (b, "answer B")] {
+    for (key, text) in [(a, "## answer\n\n`A`"), (b, "answer B")] {
         assert!(
             alerts
                 .background_alert(&message(key, text, None), Some(a), cwd)

@@ -126,9 +126,17 @@ notification_method = "termux"
 notification_condition = "unfocused"
 ```
 
-This is opt-in. Replies and questions include a short preview that may appear on
-the lock screen. Approval alerts omit commands and paths. Each thread updates
-its own notification. Review and answer requests inside Codex.
+This is opt-in. Each notification uses the conversation name when available,
+or `Codex` otherwise. The name and a short plain-text reply or question may
+appear on the lock screen. Approval previews omit commands, paths and server
+names. Each conversation updates its own notification. Review and answer
+requests inside Codex.
+
+Replies use the usual Termux:API channel. Questions (a question mark) and
+approvals (a shield) use the high-importance `Codex requests` channel when
+supported. Android decides whether to show a pop-up. Check that channel in
+the Termux:API notification settings to change its behavior. Older versions
+without channel support fall back to the usual channel.
 
 Tap a notification to return to its conversation in the running Codex window.
 The tap asks Android to bring Termux forward and uses the same navigation as
@@ -353,6 +361,16 @@ It checks after five minutes, then hourly by default, using the Termux release
 channel and `sh` from Termux's `PATH`. Pinned releases, development packages and
 prereleases remain excluded. `codex update` remains available, and
 `codex app-server daemon update` requests an immediate managed update.
+
+The first explicit update of a daemon that still shares the CLI installation
+moves it to its own package. On Android, migration checks the CLI version
+against the Termux revision in `BUILD-INFO.json` and the full release directory
+name. The CLI continues to report the upstream version.
+
+An older CLI can finish installing the new package and then report
+`prepared daemon version does not match its release`. Let active work finish,
+then run `codex app-server daemon update` from the newly installed CLI to
+complete migration. The failed check leaves the previous selection in place.
 
 The upstream updater can restart a running app-server after an executable change;
 clients may briefly reconnect, with the upstream thread recovery flow retained.

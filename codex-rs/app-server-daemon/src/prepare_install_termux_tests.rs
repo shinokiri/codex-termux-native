@@ -1,4 +1,5 @@
 use super::release_version;
+use super::verify_migration_release;
 use pretty_assertions::assert_eq;
 
 #[test]
@@ -57,4 +58,31 @@ fn refuses_unreadable_or_malformed_provenance() {
     std::fs::remove_file(&info).unwrap();
     std::fs::create_dir(&info).unwrap();
     assert!(release_version(package.path(), "0.156.1").is_err());
+}
+
+#[test]
+fn termux_migration_matches_cli_revision_and_android_target() {
+    let root = tempfile::TempDir::new().unwrap();
+    for (name, valid) in [
+        ("0.180.0+termux.18-aarch64-linux-android", true),
+        ("0.180.0+termux.17-aarch64-linux-android", false),
+        ("0.180.0-aarch64-linux-android", false),
+        ("0.180.0+termux.18-x86_64-unknown-linux-musl", false),
+        ("0.180.0+termux.18-aarch64-linux-android-extra", false),
+    ] {
+        let release = root.path().join(name);
+        std::fs::create_dir(&release).unwrap();
+        assert!(verify_migration_release(&release, "0.180.0").is_err());
+        std::fs::write(
+            release.join("BUILD-INFO.json"),
+            r#"{"release_version":"0.180.0+termux.18"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            verify_migration_release(&release, "0.180.0").is_ok(),
+            valid,
+            "release {name}"
+        );
+        assert!(verify_migration_release(&release, "0.180.1").is_err());
+    }
 }

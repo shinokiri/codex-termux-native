@@ -642,4 +642,4 @@ mod tests;
 
 #[cfg(any(target_os = "android", test))]
 #[path = "prepare_install_termux.rs"]
-mod termux;
+pub(crate) mod termux;

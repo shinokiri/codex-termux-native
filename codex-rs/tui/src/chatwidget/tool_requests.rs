@@ -441,12 +441,17 @@ impl ChatWidget {
 
     pub(crate) fn handle_request_user_input_now(&mut self, ev: UserInputRequest) {
         self.flush_answer_stream_with_separator();
-        let question_count = ev.questions.len();
-        let summary = Notification::user_input_request_summary(&ev.questions);
-        let title = match (question_count, summary.as_deref()) {
-            (1, Some(summary)) => summary.to_string(),
-            (1, None) => "Question requested".to_string(),
-            (count, _) => format!("{count} questions requested"),
+        let title = if self.local_settings.tui.notification_settings.method
+            == codex_config::types::NotificationMethod::Termux
+        {
+            Notification::termux_input_title(&ev.questions)
+        } else {
+            let summary = Notification::user_input_request_summary(&ev.questions);
+            match (ev.questions.len(), summary) {
+                (1, Some(summary)) => summary,
+                (1, None) => "Question requested".to_string(),
+                (count, _) => format!("{count} questions requested"),
+            }
         };
         self.notify(Notification::PlanModePrompt { title });
         self.bottom_pane.push_user_input_request(ev);

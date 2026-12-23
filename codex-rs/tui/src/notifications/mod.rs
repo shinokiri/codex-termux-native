@@ -12,6 +12,21 @@ use osc::OscBackend;
 use osc::OscProtocol;
 use termux::TermuxBackend;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum NotificationKind {
+    #[default]
+    Reply,
+    Question,
+    Approval,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct NotificationContext {
+    pub(crate) thread_id: Option<ThreadId>,
+    pub(crate) thread_name: Option<String>,
+    pub(crate) kind: NotificationKind,
+}
+
 #[derive(Debug)]
 pub enum DesktopNotificationBackend {
     Osc(OscBackend),
@@ -51,11 +66,11 @@ impl DesktopNotificationBackend {
         matches!(self, Self::Termux(_)) && termux::in_background()
     }
 
-    pub fn notify(&mut self, message: &str, thread_id: Option<ThreadId>) -> io::Result<()> {
+    pub(crate) fn notify(&mut self, message: &str, context: NotificationContext) -> io::Result<()> {
         match self {
             DesktopNotificationBackend::Osc(backend) => backend.notify(message),
             DesktopNotificationBackend::Bel(backend) => backend.notify(message),
-            DesktopNotificationBackend::Termux(backend) => backend.notify(message, thread_id),
+            DesktopNotificationBackend::Termux(backend) => backend.notify(message, context),
         }
     }
 }

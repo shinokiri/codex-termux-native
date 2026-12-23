@@ -48,6 +48,7 @@ use crate::custom_terminal::Terminal as CustomTerminal;
 use crate::insert_history::HistoryLineWrapPolicy;
 use crate::insert_history::InsertHistoryMode;
 use crate::notifications::DesktopNotificationBackend;
+use crate::notifications::NotificationContext;
 use crate::notifications::detect_backend;
 use crate::terminal_capabilities;
 use crate::terminal_capabilities::ScrollbackStrategy;
@@ -1299,28 +1300,24 @@ impl Tui {
     }
 
     /// Returns true if the backend accepted the notification.
-    pub(crate) fn notify(
-        &mut self,
-        message: &str,
-        thread_id: Option<codex_protocol::ThreadId>,
-    ) -> bool {
-        self.notify_with_focus(message, thread_id, self.is_terminal_focused())
+    pub(crate) fn notify(&mut self, message: &str, context: NotificationContext) -> bool {
+        self.notify_with_focus(message, context, self.is_terminal_focused())
     }
 
     /// A different thread is out of view even in a focused Termux window.
     pub(crate) fn notify_background_thread(
         &mut self,
         message: &str,
-        thread_id: codex_protocol::ThreadId,
+        context: NotificationContext,
     ) -> bool {
         self.uses_termux_notifications()
-            && self.notify_with_focus(message, Some(thread_id), /*terminal_focused*/ false)
+            && self.notify_with_focus(message, context, /*terminal_focused*/ false)
     }
 
     fn notify_with_focus(
         &mut self,
         message: &str,
-        thread_id: Option<codex_protocol::ThreadId>,
+        context: NotificationContext,
         terminal_focused: bool,
     ) -> bool {
         let Some(backend) = self.notification_backend.as_mut() else {
@@ -1332,7 +1329,7 @@ impl Tui {
             return false;
         }
 
-        match backend.notify(message, thread_id) {
+        match backend.notify(message, context) {
             Ok(()) => true,
             Err(err) => {
                 let method = backend.method();

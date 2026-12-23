@@ -1,9 +1,10 @@
 //! Opt-in Android notifications through Termux:API.
 
+use super::NotificationContext;
+use super::NotificationKind;
 use crate::terminal_title::TitleEncoding;
 use crate::terminal_title::sanitize_terminal_title;
 use crate::text_formatting::truncate_text;
-use codex_protocol::ThreadId;
 use std::env;
 use std::ffi::OsString;
 use std::io;
@@ -12,6 +13,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
+use tokio::sync::OnceCell;
 use tokio::sync::mpsc;
 
 #[cfg(unix)]
@@ -20,13 +22,13 @@ mod taps;
 
 #[derive(Debug, Default)]
 pub struct TermuxBackend {
-    sender: Option<mpsc::Sender<(Option<ThreadId>, String)>>,
+    sender: Option<mpsc::Sender<(NotificationContext, String)>>,
     #[cfg(unix)]
     pub(crate) events: Option<crate::app_event_sender::AppEventSender>,
 }
 
 impl TermuxBackend {
-    pub(super) fn notify(&mut self, message: &str, thread_id: Option<ThreadId>) -> io::Result<()> {
+    pub(super) fn notify(&mut self, message: &str, context: NotificationContext) -> io::Result<()> {
         if !cfg!(target_os = "android") {
             return Err(io::Error::other("Termux notifications require Android"));
         }
@@ -43,13 +45,15 @@ impl TermuxBackend {
             }
             // Preserve ordering when a second request replaces a thread's notification.
             // Neither a slow Android service nor a full queue should block the TUI.
-            let (tx, mut rx) = mpsc::channel::<(Option<ThreadId>, String)>(8);
+            let (tx, mut rx) = mpsc::channel::<(NotificationContext, String)>(8);
             #[cfg(unix)]
             let events = self.events.clone();
             tokio::spawn(async move {
                 #[cfg(unix)]
                 let mut taps = taps::Taps::default();
-                while let Some((thread_id, body)) = rx.recv().await {
+                let requests = OnceCell::new();
+                while let Some((context, body)) = rx.recv().await {
+                    let thread_id = context.thread_id;
                     let id = thread_id
                         .map(|id| format!("codex-{id}"))
                         .unwrap_or_else(|| format!("codex-{}", std::process::id()));
@@ -67,7 +71,8 @@ impl TermuxBackend {
                     let action = tap.as_ref().map(|tap| tap.action.as_str());
                     #[cfg(not(unix))]
                     let action = None;
-                    if let Err(error) = deliver(&bin, &id, &body, action).await {
+                    if let Err(error) = deliver(&bin, &id, &context, &body, action, &requests).await
+                    {
                         tracing::warn!(%error, "Termux notification failed");
                         continue;
                     }
@@ -80,11 +85,20 @@ impl TermuxBackend {
             self.sender = Some(tx);
         }
         if let Some(sender) = &self.sender
-            && sender.try_send((thread_id, preview(message))).is_err()
+            && sender.try_send((context, preview(message))).is_err()
         {
             tracing::warn!("Termux notification queue unavailable");
         }
         Ok(())
+    }
+}
+
+fn title(name: Option<&str>) -> String {
+    let name = sanitize_terminal_title(name.unwrap_or_default(), TitleEncoding::Unicode);
+    if name.is_empty() {
+        "Codex".to_string()
+    } else {
+        truncate_text(&name, /*max_graphemes*/ 64)
     }
 }
 
@@ -115,27 +129,93 @@ fn android_runtime_env(
     .filter_map(move |key| lookup(key).map(|value| (key, value)))
 }
 
-async fn deliver(bin: &Path, id: &str, body: &str, action: Option<&str>) -> io::Result<()> {
-    // Bound the helper and its API subprocess together. Keep untrusted preview
-    // text off the command line and out of shell evaluation.
+fn api_command(bin: &Path) -> io::Result<Command> {
+    // Bound the helper and its API subprocess together.
     let path = env::join_paths([bin, Path::new("/system/bin")]).map_err(io::Error::other)?;
     let mut command = Command::new(bin.join("timeout"));
     command
         .args(["--kill-after=1s", "5s"])
-        .arg(bin.join("termux-notification"))
-        .args(["--id", id, "--title", "Codex"]);
-    if let Some(action) = action {
-        command.args(["--action", action]);
-    }
-    let mut child = command
         .env_clear()
         .envs(android_runtime_env(env::var_os))
         .env("PATH", path)
         .env("LANG", "C.UTF-8")
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    Ok(command)
+}
+
+const REQUEST_CHANNEL: &str = "codex-requests";
+
+// Android 8+ takes importance from the channel. The termux-notification-channel
+// wrapper does not pass priority, so use the same API entry point directly.
+// Re-registering the channel preserves the user's Android settings.
+async fn register_requests(bin: &Path) -> bool {
+    let Some(prefix) = bin.parent() else {
+        return false;
+    };
+    if !bin.join("termux-notification-channel").is_file() {
+        return false;
+    }
+    let Ok(mut command) = api_command(bin) else {
+        return false;
+    };
+    let result = command
+        .arg(prefix.join("libexec/termux-api"))
+        .args([
+            "NotificationChannel",
+            "--es",
+            "id",
+            REQUEST_CHANNEL,
+            "--es",
+            "name",
+            "Codex requests",
+            "--es",
+            "priority",
+            "high",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .await;
+    result.is_ok_and(|output| {
+        output.status.success()
+            && output
+                .stdout
+                .starts_with(b"Created channel with id \"codex-requests\"")
+    })
+}
+
+async fn deliver(
+    bin: &Path,
+    id: &str,
+    context: &NotificationContext,
+    body: &str,
+    action: Option<&str>,
+    requests: &OnceCell<bool>,
+) -> io::Result<()> {
+    let mut command = api_command(bin)?;
+    command
+        .arg(bin.join("termux-notification"))
+        .args(["--id", id, "--title"])
+        .arg(title(context.thread_name.as_deref()));
+    let icon = match context.kind {
+        NotificationKind::Reply => None,
+        NotificationKind::Question => Some("help_outline"),
+        NotificationKind::Approval => Some("security"),
+    };
+    if let Some(icon) = icon {
+        command.args(["--icon", icon]);
+        // Older Termux:API installations still get requests on their normal channel.
+        if *requests.get_or_init(|| register_requests(bin)).await {
+            command.args(["--channel", REQUEST_CHANNEL]);
+        }
+    }
+    if let Some(action) = action {
+        command.args(["--action", action]);
+    }
+    // Only pass the sanitized title as a literal argument. No preview in the tap action.
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
         .spawn()?;
     let mut stdin = child
         .stdin
