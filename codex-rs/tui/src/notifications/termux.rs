@@ -14,9 +14,15 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
+#[cfg(unix)]
+#[path = "termux_taps.rs"]
+mod taps;
+
 #[derive(Debug, Default)]
 pub struct TermuxBackend {
-    sender: Option<mpsc::Sender<(String, String)>>,
+    sender: Option<mpsc::Sender<(Option<ThreadId>, String)>>,
+    #[cfg(unix)]
+    pub(crate) events: Option<crate::app_event_sender::AppEventSender>,
 }
 
 impl TermuxBackend {
@@ -37,23 +43,46 @@ impl TermuxBackend {
             }
             // Preserve ordering when a second request replaces a thread's notification.
             // Neither a slow Android service nor a full queue should block the TUI.
-            let (tx, mut rx) = mpsc::channel::<(String, String)>(8);
+            let (tx, mut rx) = mpsc::channel::<(Option<ThreadId>, String)>(8);
+            #[cfg(unix)]
+            let events = self.events.clone();
             tokio::spawn(async move {
-                while let Some((id, body)) = rx.recv().await {
-                    if let Err(error) = deliver(&bin, &id, &body).await {
+                #[cfg(unix)]
+                let mut taps = taps::Taps::default();
+                while let Some((thread_id, body)) = rx.recv().await {
+                    let id = thread_id
+                        .map(|id| format!("codex-{id}"))
+                        .unwrap_or_else(|| format!("codex-{}", std::process::id()));
+                    #[cfg(unix)]
+                    let tap = events.as_ref().zip(thread_id).and_then(|(events, id)| {
+                        match taps::Tap::bind(&bin, id, events.clone()) {
+                            Ok(tap) => Some(tap),
+                            Err(error) => {
+                                tracing::warn!(%error, "Termux notification will have no tap action");
+                                None
+                            }
+                        }
+                    });
+                    #[cfg(unix)]
+                    let action = tap.as_ref().map(|tap| tap.action.as_str());
+                    #[cfg(not(unix))]
+                    let action = None;
+                    if let Err(error) = deliver(&bin, &id, &body, action).await {
                         tracing::warn!(%error, "Termux notification failed");
+                        continue;
+                    }
+                    #[cfg(unix)]
+                    if let Some(tap) = tap {
+                        taps.posted(tap);
                     }
                 }
             });
             self.sender = Some(tx);
         }
-        if let Some(sender) = &self.sender {
-            let id = thread_id
-                .map(|id| format!("codex-{id}"))
-                .unwrap_or_else(|| format!("codex-{}", std::process::id()));
-            if sender.try_send((id, preview(message))).is_err() {
-                tracing::warn!("Termux notification queue unavailable");
-            }
+        if let Some(sender) = &self.sender
+            && sender.try_send((thread_id, preview(message))).is_err()
+        {
+            tracing::warn!("Termux notification queue unavailable");
         }
         Ok(())
     }
@@ -86,14 +115,19 @@ fn android_runtime_env(
     .filter_map(move |key| lookup(key).map(|value| (key, value)))
 }
 
-async fn deliver(bin: &Path, id: &str, body: &str) -> io::Result<()> {
+async fn deliver(bin: &Path, id: &str, body: &str, action: Option<&str>) -> io::Result<()> {
     // Bound the helper and its API subprocess together. Keep untrusted preview
     // text off the command line and out of shell evaluation.
     let path = env::join_paths([bin, Path::new("/system/bin")]).map_err(io::Error::other)?;
-    let mut child = Command::new(bin.join("timeout"))
+    let mut command = Command::new(bin.join("timeout"));
+    command
         .args(["--kill-after=1s", "5s"])
         .arg(bin.join("termux-notification"))
-        .args(["--id", id, "--title", "Codex"])
+        .args(["--id", id, "--title", "Codex"]);
+    if let Some(action) = action {
+        command.args(["--action", action]);
+    }
+    let mut child = command
         .env_clear()
         .envs(android_runtime_env(env::var_os))
         .env("PATH", path)

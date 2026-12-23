@@ -11,7 +11,8 @@ pub(super) async fn open_thread_link(
     app_server: &mut AppServerSession,
     thread_id: ThreadId,
 ) -> Result<AppRunControl> {
-    if app.current_displayed_thread_id() == Some(thread_id)
+    let covered_by_overview = cfg!(target_os = "android") && app.agents_overview_has_focus();
+    if (app.current_displayed_thread_id() == Some(thread_id) && !covered_by_overview)
         || app.windows_sandbox_blocks_thread_switch()
         || app.reject_pending_permission_root_switch()
     {

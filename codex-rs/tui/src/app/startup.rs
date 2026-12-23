@@ -507,6 +507,10 @@ impl App {
         let (app_event_tx, mut app_event_rx) = unbounded_channel();
         let saved_openings = super::sidebar_loading::Openings::default();
         let app_event_tx = AppEventSender::for_app(app_event_tx);
+        #[cfg(target_os = "android")]
+        {
+            tui.notification_events = Some(app_event_tx.clone());
+        }
         #[cfg(target_os = "linux")]
         {
             tui.suspend_context.sleep = app_event_tx.system_sleep.linux.clone();

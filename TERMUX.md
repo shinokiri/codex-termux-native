@@ -130,6 +130,17 @@ This is opt-in. Replies and questions include a short preview that may appear on
 the lock screen. Approval alerts omit commands and paths. Each thread updates
 its own notification. Review and answer requests inside Codex.
 
+Tap a notification to return to its conversation in the running Codex window.
+The tap asks Android to bring Termux forward and uses the same navigation as
+a conversation link. It never submits an answer or grants approval. The
+Android system must provide Toybox with Unix socket support. If Android
+blocks the foreground request, reopen Termux manually. If you use several
+Termux terminal sessions, select the one running that Codex window.
+
+Each window keeps up to 32 live tap targets. Replacing or tapping an alert
+retires its previous target. Exiting Codex also expires the targets.
+A tap uses a private local socket. The preview stays out of the shell command.
+
 With `"unfocused"`, the displayed conversation stays quiet while you are
 looking at it. Live replies, questions and approvals for other conversations
 connected to this Codex window can still notify you. Restoring history does

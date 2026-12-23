@@ -765,6 +765,8 @@ pub struct Tui {
     pub(crate) prefer_inline_screen: bool,
     pub(crate) probed_kitty_graphics: Option<bool>,
     notification_backend: Option<DesktopNotificationBackend>,
+    #[cfg(unix)]
+    pub(crate) notification_events: Option<crate::app_event_sender::AppEventSender>,
     notification_condition: NotificationCondition,
     scrollback: ScrollbackStrategy,
     // When false, overlays stay on the inline screen.
@@ -858,6 +860,8 @@ impl Tui {
             prefer_inline_screen: false,
             probed_kitty_graphics: None,
             notification_backend: Some(detect_backend(NotificationMethod::default())),
+            #[cfg(unix)]
+            notification_events: None,
             notification_condition: NotificationCondition::default(),
             scrollback,
             alt_screen_enabled: true,
@@ -988,7 +992,15 @@ impl Tui {
         method: NotificationMethod,
         condition: NotificationCondition,
     ) {
-        self.notification_backend = Some(detect_backend(method));
+        // Switching views reapplies these settings. Keep the live notification
+        // targets of the conversations that just went into the background.
+        if method != NotificationMethod::Termux || !self.uses_termux_notifications() {
+            self.notification_backend = Some(detect_backend(method));
+        }
+        #[cfg(unix)]
+        if let Some(DesktopNotificationBackend::Termux(backend)) = &mut self.notification_backend {
+            backend.events.clone_from(&self.notification_events);
+        }
         self.notification_condition = condition;
     }
 

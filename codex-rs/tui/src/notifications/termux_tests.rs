@@ -67,7 +67,7 @@ async fn termux_delivers_literal_preview_only_on_stdin() -> io::Result<()> {
     )?;
     fs::set_permissions(&script, fs::Permissions::from_mode(0o700))?;
     let body = "回复 $(echo test) --action 'noop' $HOME";
-    deliver(bin, "codex-thread", body).await?;
+    deliver(bin, "codex-thread", body, /*action*/ None).await?;
     assert_eq!(
         fs::read_to_string(bin.join("termux-notification.args"))?,
         "--id\ncodex-thread\n--title\nCodex\n"
@@ -76,5 +76,70 @@ async fn termux_delivers_literal_preview_only_on_stdin() -> io::Result<()> {
         fs::read_to_string(bin.join("termux-notification.body"))?,
         body
     );
+    let action = "open one conversation";
+    deliver(bin, "codex-thread", body, Some(action)).await?;
+    assert_eq!(
+        fs::read_to_string(bin.join("termux-notification.args"))?,
+        format!("--id\ncodex-thread\n--title\nCodex\n--action\n{action}\n")
+    );
+    assert_eq!(
+        fs::read_to_string(bin.join("termux-notification.body"))?,
+        body
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn termux_taps_open_only_their_original_conversation_once() -> io::Result<()> {
+    use crate::app_event::AppEvent;
+    use crate::app_event_sender::AppEventSender;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+    use tokio::net::UnixStream;
+
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let events = AppEventSender::for_app(tx);
+    let a = ThreadId::new();
+    let b = ThreadId::new();
+    let bin = Path::new("/private path/with 'quotes' and $vars/bin");
+    let mut taps = taps::Taps::default();
+    let mut register = |thread_id| -> io::Result<PathBuf> {
+        let tap = taps::Tap::bind(bin, thread_id, events.clone())?;
+        let args = shlex::split(&tap.action).ok_or_else(|| io::Error::other("unquoted action"))?;
+        assert!(!tap.action.contains(&thread_id.to_string()));
+        assert!(args.contains(&bin.join("am").display().to_string()));
+        assert!(
+            args.iter()
+                .any(|arg| arg == "com.termux/.app.TermuxActivity")
+        );
+        let path = PathBuf::from(&args[7]);
+        assert!(path.is_absolute());
+        taps.posted(tap);
+        Ok(path)
+    };
+    let old = register(a)?;
+    let other = register(b)?;
+    let current = register(a)?;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while old.exists() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    assert!(UnixStream::connect(&old).await.is_err());
+    for (socket, expected) in [(other, b), (current, a)] {
+        let parent = socket
+            .parent()
+            .ok_or_else(|| io::Error::other("no parent"))?;
+        assert_eq!(parent.metadata()?.permissions().mode() & 0o777, 0o700);
+        drop(UnixStream::connect(&socket).await?);
+        let event = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await?;
+        assert!(
+            matches!(event, Some(AppEvent::OpenThreadLink { thread_id }) if thread_id == expected)
+        );
+        assert!(UnixStream::connect(&socket).await.is_err());
+    }
+    assert!(rx.try_recv().is_err());
     Ok(())
 }
