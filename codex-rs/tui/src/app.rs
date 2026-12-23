@@ -1603,7 +1603,7 @@ impl App {
                         self.rebuild_transcript_after_backtrack(tui, screen_size.into())?;
                         self.backtrack_render_pending = false;
                     }
-                    self.chat_widget.maybe_post_pending_notification(tui);
+                    self.post_pending_chat_notification(tui);
                     if self
                         .chat_widget
                         .handle_paste_burst_tick(tui.frame_requester())

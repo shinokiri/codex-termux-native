@@ -1,3 +1,4 @@
+use super::is_shared_release;
 use super::release_version;
 use super::verify_migration_release;
 use pretty_assertions::assert_eq;
@@ -84,5 +85,30 @@ fn termux_migration_matches_cli_revision_and_android_target() {
             "release {name}"
         );
         assert!(verify_migration_release(&release, "0.180.1").is_err());
+    }
+}
+
+#[test]
+fn only_reuse_the_exact_installed_android_release() {
+    let home = tempfile::tempdir().unwrap();
+    let store = home.path().join("releases");
+    let version = Some("0.180.0+termux.20");
+    let name = "0.180.0+termux.20-aarch64-linux-android";
+    let installed = store.join(name);
+    let outside = home.path().join(name);
+    std::fs::create_dir_all(&installed).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    assert!(is_shared_release(&installed, &store, version).unwrap());
+    assert!(!is_shared_release(&outside, &store, version).unwrap());
+    assert!(!is_shared_release(&installed, &store, None).unwrap());
+    assert!(!is_shared_release(&installed, &store, Some("0.180.0+termux.19")).unwrap());
+    #[cfg(unix)]
+    {
+        std::fs::remove_dir(&installed).unwrap();
+        std::os::unix::fs::symlink(&outside, &installed).unwrap();
+        assert!(!is_shared_release(&outside, &store, version).unwrap());
+        let alias = home.path().join("alias");
+        std::os::unix::fs::symlink(&store, &alias).unwrap();
+        assert!(!is_shared_release(&installed, &alias, version).unwrap());
     }
 }

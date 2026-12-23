@@ -130,7 +130,8 @@ This is opt-in. Each notification uses the conversation name when available,
 or `Codex` otherwise. The name and a short plain-text reply or question may
 appear on the lock screen. Approval previews omit commands, paths and server
 names. Each conversation updates its own notification. Review and answer
-requests inside Codex.
+requests inside Codex. Subagent replies stay in Codex. Their questions and
+approval requests can still notify you.
 
 Replies use the usual Termux:API channel. Questions (a question mark) and
 approvals (a shield) use the high-importance `Codex requests` channel when
@@ -140,8 +141,9 @@ without channel support fall back to the usual channel.
 
 Tap a notification to return to its conversation in the running Codex window.
 The tap asks Android to bring Termux forward and uses the same navigation as
-a conversation link. It never submits an answer or grants approval. The
-Android system must provide Toybox with Unix socket support. If Android
+a conversation link. If the command center covers the selected chat, a tap
+returns to its composer and keeps your draft. It never submits an answer or
+grants approval. Android must provide Toybox with Unix socket support. If Android
 blocks the foreground request, reopen Termux manually. If you use several
 Termux terminal sessions, select the one running that Codex window.
 
@@ -406,7 +408,30 @@ to come from Termux rather than a bundled Linux binary.
 executes it only if curl succeeds. It preserves both download and installer
 failure statuses without adding retries or temporary script files.
 
-The first installation of an update-capable release uses:
+### Shared packages on Termux
+
+Starting with `0.180.0+termux.20`, the CLI and the dedicated background server
+can select one copy of each published Android package. For example, both
+`packages/standalone/current` and `packages/app-server-daemon/current` can
+point to `packages/app-server-daemon/releases/0.180.0+termux.20-aarch64-linux-android`
+under `CODEX_HOME`. Each link targets a fixed release. A daemon-only upgrade
+leaves the CLI version and its update preference alone. Different versions need
+separate files until the two selections agree again.
+
+The first installer to acquire the package lock downloads and verifies the
+archive. The other reuses the complete package for that exact revision. Starting
+a daemon from this CLI also reuses the installed files. The stable CLI command
+remains `~/.local/bin/codex`. Deleting the daemon package directory by hand
+can therefore break the CLI.
+
+Older daemons that still share the CLI selector retain their original layout
+until a manual daemon update completes migration. The next CLI installation can
+adopt the shared release. Unpacked development builds and local pins have their
+own lifecycle.
+
+### Install and clean up
+
+For a first installation, run the following commands.
 
 ```sh
 curl -fsSL https://github.com/shinokiri/codex-termux-native/releases/latest/download/install.sh | sh
@@ -423,24 +448,25 @@ To update and reclaim unused old installed packages in one command, run:
 codex update --prune
 ```
 
-The installer switches `current` and verifies the new executable before pruning,
-while still holding the existing installer lock. It keeps `current` and packages
-still used by running processes. An old daemon or session may need its matching
-code-mode host even after the visible command has been updated. If the latest
-release is already installed, cleanup runs without downloading the package again.
-A failed installation or executable verification does not run pruning.
+The installer verifies the visible command before pruning both the old CLI
+directory and the shared store. It preserves the CLI selection, the daemon
+selection even when stopped, any pending migration and packages in use by
+running processes. A failed installation or executable verification skips pruning.
 
-For complete cleanup, finish tasks and exit all other Codex sessions, then run:
+When upgrading a split installation, the CLI step can finish before the daemon
+has moved off its old package. After both have updated and old sessions have
+exited, running `codex update --prune` again reclaims that package without
+downloading another copy of the current archive.
+
+If the old server still holds the files after your tasks have finished,
+you can stop it and repeat the update.
 
 ```sh
 codex app-server daemon stop
 codex update --prune
 ```
 
-Leaving the Agents screen with Escape does not stop its daemon. A task marked
-Finished does not mean that the daemon has exited. An ordinary `codex` or
-`codex resume` session can also reuse an existing daemon. Restart Codex normally
-after updating; `codex agents` starts the daemon when needed.
+Restart Codex normally after updating. The server starts again when needed.
 
 If your installed CLI predates `codex update --prune`, use the current installer
 once to update and clean up:

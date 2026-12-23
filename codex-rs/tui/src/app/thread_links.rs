@@ -11,11 +11,22 @@ pub(super) async fn open_thread_link(
     app_server: &mut AppServerSession,
     thread_id: ThreadId,
 ) -> Result<AppRunControl> {
-    let covered_by_overview = cfg!(target_os = "android") && app.agents_overview_has_focus();
-    if (app.current_displayed_thread_id() == Some(thread_id) && !covered_by_overview)
+    let same_thread = app.current_displayed_thread_id() == Some(thread_id);
+    let covered_by_overview =
+        cfg!(any(target_os = "android", test)) && app.agents_overview_has_focus();
+    if (same_thread && !covered_by_overview)
         || app.windows_sandbox_blocks_thread_switch()
         || app.reject_pending_permission_root_switch()
     {
+        return Ok(AppRunControl::Continue);
+    }
+    // On a narrow terminal the dock covers the selected chat. Reattaching the
+    // same thread leaves focus in the dock, so return to the existing composer.
+    if same_thread && app.workspace_center_owns_input() {
+        if !app.archive_blocks_chat() {
+            app.focus_workspace_composer(tui);
+            tui.frame_requester().schedule_frame();
+        }
         return Ok(AppRunControl::Continue);
     }
     let mut root = thread_id;

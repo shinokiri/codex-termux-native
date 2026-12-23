@@ -1,12 +1,18 @@
 use super::*;
+use crate::app::agents_overview::tests::overview_thread;
 use crate::backend_id::BackendId;
 use codex_app_server_protocol::FileChangeRequestApprovalParams;
 use codex_app_server_protocol::ItemCompletedNotification;
 use codex_app_server_protocol::RequestId;
+use codex_app_server_protocol::SessionSource;
+use codex_app_server_protocol::ThreadClosedNotification;
+use codex_app_server_protocol::ThreadStartedNotification;
+use codex_app_server_protocol::ThreadStatus;
 use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::TurnCompletedNotification;
 use codex_app_server_protocol::TurnItemsView;
 use codex_protocol::items::AsyncUserInputQuestion;
+use codex_protocol::protocol::SubAgentSource;
 use pretty_assertions::assert_eq;
 
 fn message(key: ThreadKey, text: &str, question: Option<&str>) -> AppServerSessionEvent {
@@ -56,6 +62,66 @@ fn finish(key: ThreadKey, status: TurnStatus) -> AppServerSessionEvent {
         event: AppServerEvent::ServerNotification(Box::new(ServerNotification::TurnCompleted(
             done,
         ))),
+    }
+}
+
+#[test]
+fn termux_ignores_background_worker_replies_but_keeps_questions_and_other_chats() {
+    let mut alerts = BackgroundNotifications::default();
+    let parent = BackendId::new().thread(ThreadId::new());
+    let child = parent.backend_id.thread(ThreadId::new());
+    let other = BackendId::new().thread(child.thread_id);
+    let cwd = Path::new("/");
+    for kind in ["spawn", "parent", "internal"] {
+        let mut thread = overview_thread(
+            child.thread_id,
+            Some(parent.thread_id),
+            "worker",
+            ThreadStatus::Idle,
+        );
+        if kind == "parent" {
+            thread.parent_thread_id = Some(parent.thread_id.to_string());
+            thread.source = SessionSource::Cli;
+        } else if kind == "internal" {
+            thread.source = SessionSource::SubAgent(SubAgentSource::Other("guardian".into()));
+            thread.ephemeral = true;
+        }
+        let started = ServerNotification::ThreadStarted(ThreadStartedNotification { thread });
+        let event = AppServerSessionEvent {
+            backend_id: child.backend_id,
+            event: AppServerEvent::ServerNotification(Box::new(started)),
+        };
+        assert!(alerts.background_alert(&event, Some(parent), cwd).is_none());
+        let reply = message(child, "worker result", None);
+        assert!(alerts.background_alert(&reply, Some(parent), cwd).is_none());
+        assert!(alerts.previews.is_empty());
+        let done = finish(child, TurnStatus::Completed);
+        assert!(alerts.background_alert(&done, Some(parent), cwd).is_none());
+        let question = message(child, "", Some("Continue?"));
+        let (_, alert) = alerts
+            .background_alert(&question, Some(parent), cwd)
+            .expect("a question still needs the user");
+        assert_eq!(alert.termux_preview(), "Continue?");
+        assert!(alerts.background_alert(&done, None, cwd).is_none());
+        for key in [other, parent] {
+            let real = message(key, "user reply", None);
+            assert!(alerts.background_alert(&real, None, cwd).is_none());
+            let done = finish(key, TurnStatus::Completed);
+            let (target, alert) = alerts
+                .background_alert(&done, None, cwd)
+                .expect("a user conversation still notifies");
+            assert_eq!(target, key);
+            assert_eq!(alert.termux_preview(), "user reply");
+        }
+        let closed = ServerNotification::ThreadClosed(ThreadClosedNotification {
+            thread_id: child.thread_id.to_string(),
+        });
+        let closed = AppServerSessionEvent {
+            backend_id: child.backend_id,
+            event: AppServerEvent::ServerNotification(Box::new(closed)),
+        };
+        assert!(alerts.background_alert(&closed, None, cwd).is_none());
+        assert!(alerts.subagents.is_empty());
     }
 }
 

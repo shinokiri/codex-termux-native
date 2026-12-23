@@ -52,6 +52,27 @@ fn package(root: &Path, version: &str) -> PathBuf {
     bin
 }
 
+#[test]
+fn termux_streaming_package_hash_covers_empty_and_partial_chunks() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    let destination = temp.path().join("copy");
+    for len in [0_usize, 65535, 65536, 65537, 400003] {
+        let contents: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&source, &contents).unwrap();
+        let digest = blake3::hash(&contents);
+        assert_eq!(
+            super::hash_package_file(&source, Some(&destination)).unwrap(),
+            digest
+        );
+        assert_eq!(
+            super::hash_package_file(&destination, None).unwrap(),
+            digest
+        );
+        assert_eq!(std::fs::read(&destination).unwrap(), contents);
+    }
+}
+
 #[tokio::test]
 async fn seeds_full_package() {
     let temp = tempfile::TempDir::new().expect("temp");

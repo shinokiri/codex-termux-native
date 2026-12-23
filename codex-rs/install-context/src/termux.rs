@@ -1,5 +1,7 @@
 //! The native Termux distribution's published update channel.
 
+use std::path::Path;
+
 use semver::Version;
 use serde::Deserialize;
 
@@ -9,6 +11,18 @@ pub const LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/shinokiri/codex-termux-native/releases/latest";
 pub const INSTALL_COMMAND: &str = r#"codex_installer=$(curl -fsSL https://github.com/shinokiri/codex-termux-native/releases/latest/download/install.sh) && printf '%s\n' "$codex_installer" | CODEX_NON_INTERACTIVE=1 sh -s -- "$@""#;
 pub const VERSION_FILENAME: &str = "version-termux.json";
+
+/// The Termux installer can share a release with the background server.
+/// A daemon-only installation must not be mistaken for the visible CLI.
+pub(super) fn is_shared_cli(home: &Path, release: &Path) -> bool {
+    release.parent() == Some(home.join("packages/app-server-daemon/releases").as_path())
+        && home
+            .join("packages/standalone/current")
+            .canonicalize()
+            .ok()
+            .as_deref()
+            == Some(release)
+}
 
 #[derive(Deserialize)]
 struct PackageBuildInfo {

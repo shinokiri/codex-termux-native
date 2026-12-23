@@ -108,7 +108,7 @@ impl AgentsOverviewGroup {
     }
 }
 
-fn is_subagent(thread: &Thread) -> bool {
+pub(super) fn is_subagent(thread: &Thread) -> bool {
     thread.parent_thread_id.is_some() || matches!(thread.source, SessionSource::SubAgent(_))
 }
 

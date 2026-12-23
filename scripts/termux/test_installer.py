@@ -3,15 +3,17 @@
 import hashlib
 import json
 import os
-from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
-import subprocess
 import unittest
+from pathlib import Path
 
-from scripts.install.test_install_sh import create_legacy_release
-from scripts.install.test_install_sh import run_installer_in
-from scripts.install.test_install_sh import write_executable
+from scripts.install.test_install_sh import (
+    create_legacy_release,
+    run_installer_in,
+    write_executable,
+)
 
 
 def release_fixture(root, revision, *, cli_version="0.153.4", fail_visible_check=False):
@@ -19,7 +21,12 @@ def release_fixture(root, revision, *, cli_version="0.153.4", fail_visible_check
     package = root / f"fixture-{revision}"
     (package / "bin").mkdir(parents=True)
     (package / "lib").mkdir()
-    (package / "codex-package.json").write_text(json.dumps({"version": cli_version}))
+    manifest = {
+        "version": cli_version,
+        "target": "aarch64-linux-android",
+        "entrypoint": "bin/codex",
+    }
+    (package / "codex-package.json").write_text(json.dumps(manifest))
     (package / "BUILD-INFO.json").write_text(json.dumps({"release_version": version}))
     cli_script = "#!/bin/sh\n"
     if fail_visible_check:
@@ -44,9 +51,11 @@ def release_fixture(root, revision, *, cli_version="0.153.4", fail_visible_check
             ],
         }
     )
-    return dict(
-        metadata_json=metadata, archive_path=archive_path, checksum_path=checksum_path
-    )
+    return {
+        "metadata_json": metadata,
+        "archive_path": archive_path,
+        "checksum_path": checksum_path,
+    }
 
 
 class TermuxInstallerTest(unittest.TestCase):

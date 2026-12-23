@@ -1,7 +1,8 @@
-//! Live Termux alerts for conversations that have no visible widget.
+//! Live Termux alerts for the displayed conversation and background threads.
 //! Observe incoming events before routing. Replaying a stored view must never post an alert.
 
 use super::App;
+use super::agents_overview_view::is_subagent;
 use super::app_server_event_targets::server_request_thread_id;
 use crate::app_server_session::AppServerSessionEvent;
 use crate::backend_id::ThreadKey;
@@ -13,10 +14,12 @@ use crate::tui::Tui;
 use codex_app_server_client::AppServerEvent;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ServerRequest;
+use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::TurnStatus;
 use codex_protocol::ThreadId;
 use codex_protocol::models::MessagePhase;
+use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::path::Path;
 
@@ -29,6 +32,44 @@ enum LastMessage {
 pub(super) struct BackgroundNotifications {
     // TurnCompleted can omit the items. Keep only a short preview per live conversation.
     previews: VecDeque<(ThreadKey, String, LastMessage)>,
+    // Ephemeral workers may never enter the overview. Remember only their keys.
+    subagents: HashSet<ThreadKey>,
+}
+
+impl App {
+    fn termux_listed_thread(&self, key: ThreadKey) -> Option<&Thread> {
+        // Overview metadata is keyed by id alone. Check its owner first.
+        if self.thread_backend_id(key.thread_id) == Some(key.backend_id) {
+            self.threads.overview.listed(key.thread_id)
+        } else {
+            None
+        }
+    }
+
+    // A resumed worker can have a view or overview entry without ThreadStarted.
+    fn termux_subagent_reply(&self, key: ThreadKey, notification: &Notification) -> bool {
+        matches!(notification, Notification::AgentTurnComplete { .. })
+            && (self.termux_listed_thread(key).is_some_and(is_subagent)
+                || self
+                    .thread_views
+                    .get(key)
+                    .and_then(|view| view.task_root)
+                    .is_some_and(|root| root != key))
+    }
+
+    // The visible widget has its own queue. Keep requests intact even if the
+    // user is looking at a worker when they put Termux in the background.
+    pub(super) fn post_pending_chat_notification(&mut self, tui: &mut Tui) {
+        if let Some(notification) = &self.chat_widget.pending_notification
+            && tui.uses_termux_notifications()
+            && let Some(key) = self.thread_views.current_key()
+            && self.termux_subagent_reply(key, notification)
+        {
+            self.chat_widget.pending_notification = None;
+            return;
+        }
+        self.chat_widget.maybe_post_pending_notification(tui);
+    }
 }
 
 impl BackgroundNotifications {
@@ -36,6 +77,7 @@ impl BackgroundNotifications {
         let settings = &app.local_settings.tui.notification_settings.notifications;
         if matches!(settings, codex_config::types::Notifications::Enabled(false)) {
             self.previews.clear();
+            self.subagents.clear();
             return;
         }
         let visible = if app.agents_overview_has_focus() {
@@ -58,25 +100,18 @@ impl BackgroundNotifications {
         {
             return;
         }
-        if notification.allowed_for(settings) {
-            // Look up the sender, never the selected conversation. Overview metadata
-            // is keyed by id alone, so verify its owner before using it as a fallback.
-            let name = app
-                .thread_views
-                .get(key)
-                .and_then(|view| view.chat_widget.thread_name())
-                .or_else(|| {
-                    if app.thread_backend_id(key.thread_id) == Some(key.backend_id) {
-                        app.threads.overview.listed(key.thread_id)?.name.clone()
-                    } else {
-                        None
-                    }
-                });
-            tui.notify_background_thread(
-                &notification.termux_preview(),
-                notification.context(Some(key.thread_id), name),
-            );
+        if !notification.allowed_for(settings) || app.termux_subagent_reply(key, &notification) {
+            return;
         }
+        let name = app
+            .thread_views
+            .get(key)
+            .and_then(|view| view.chat_widget.thread_name())
+            .or_else(|| app.termux_listed_thread(key)?.name.clone());
+        tui.notify_background_thread(
+            &notification.termux_preview(),
+            notification.context(Some(key.thread_id), name),
+        );
     }
 
     fn background_alert(
@@ -109,6 +144,15 @@ impl BackgroundNotifications {
                 (owner.thread(id), alert)
             }
             AppServerEvent::ServerNotification(notification) => match notification.as_ref() {
+                ServerNotification::ThreadStarted(started) => {
+                    let id = ThreadId::from_string(&started.thread.id).ok()?;
+                    let key = owner.thread(id);
+                    self.forget(key);
+                    if is_subagent(&started.thread) {
+                        self.subagents.insert(key);
+                    }
+                    return None;
+                }
                 ServerNotification::ItemCompleted(item) => {
                     let ThreadItemPayload::AgentMessage {
                         phase,
@@ -130,7 +174,8 @@ impl BackgroundNotifications {
                             },
                         )
                     } else {
-                        if matches!(phase, None | Some(MessagePhase::FinalAnswer))
+                        if !self.subagents.contains(&key)
+                            && matches!(phase, None | Some(MessagePhase::FinalAnswer))
                             && let Some(preview) = reply_preview(&item.item.payload, cwd)
                         {
                             self.remember(key, &item.turn_id, LastMessage::Reply(preview));
@@ -142,7 +187,7 @@ impl BackgroundNotifications {
                     let id = ThreadId::from_string(&done.thread_id).ok()?;
                     let key = owner.thread(id);
                     let last = self.take(key, &done.turn.id);
-                    if done.turn.status != TurnStatus::Completed {
+                    if done.turn.status != TurnStatus::Completed || self.subagents.contains(&key) {
                         return None;
                     }
                     // A summary may be the only copy of the final reply after a reconnect.
@@ -157,15 +202,27 @@ impl BackgroundNotifications {
                     };
                     (key, Notification::AgentTurnComplete { response })
                 }
+                ServerNotification::ThreadArchived(archived) => {
+                    let id = ThreadId::from_string(&archived.thread_id).ok()?;
+                    self.forget(owner.thread(id));
+                    return None;
+                }
                 ServerNotification::ThreadClosed(closed) => {
-                    if let Ok(id) = ThreadId::from_string(&closed.thread_id) {
-                        self.previews.retain(|(key, _, _)| *key != owner.thread(id));
-                    }
+                    let id = ThreadId::from_string(&closed.thread_id).ok()?;
+                    self.forget(owner.thread(id));
+                    return None;
+                }
+                ServerNotification::ThreadDeleted(deleted) => {
+                    let id = ThreadId::from_string(&deleted.thread_id).ok()?;
+                    self.forget(owner.thread(id));
                     return None;
                 }
                 _ => return None,
             },
             AppServerEvent::Disconnected { .. } | AppServerEvent::Lagged { .. } => {
+                if matches!(&event.event, AppServerEvent::Disconnected { .. }) {
+                    self.subagents.retain(|key| key.backend_id != owner);
+                }
                 self.previews.retain(|(key, _, _)| key.backend_id != owner);
                 return None;
             }
@@ -173,6 +230,11 @@ impl BackgroundNotifications {
         };
         // The visible conversation handles its own queue, focus and interaction policy.
         (visible != Some(alert.0)).then_some(alert)
+    }
+
+    fn forget(&mut self, key: ThreadKey) {
+        self.subagents.remove(&key);
+        self.previews.retain(|(other, _, _)| *other != key);
     }
 
     fn remember(&mut self, key: ThreadKey, turn: &str, preview: LastMessage) {

@@ -3,6 +3,27 @@ use pretty_assertions::assert_eq;
 
 #[cfg(unix)]
 #[test]
+fn only_the_release_selected_by_the_cli_counts_as_a_shared_install() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let cli = home.join("packages/standalone");
+    let store = home.join("packages/app-server-daemon/releases");
+    let previous = store.join("0.180.0+termux.19-aarch64-linux-android");
+    let latest = store.join("0.180.0+termux.20-aarch64-linux-android");
+    std::fs::create_dir_all(&cli).unwrap();
+    std::fs::create_dir_all(&previous).unwrap();
+    std::fs::create_dir_all(&latest).unwrap();
+    assert!(!is_shared_cli(&home, &latest));
+    std::os::unix::fs::symlink(&latest, cli.join("current")).unwrap();
+    assert!(is_shared_cli(&home, &latest));
+    assert!(!is_shared_cli(&home, &previous));
+    std::fs::remove_file(cli.join("current")).unwrap();
+    std::os::unix::fs::symlink(&store, cli.join("current")).unwrap();
+    assert!(!is_shared_cli(&home, &store));
+}
+
+#[cfg(unix)]
+#[test]
 fn installer_download_must_finish_before_execution() {
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;

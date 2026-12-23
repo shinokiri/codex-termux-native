@@ -325,7 +325,12 @@ fn standalone_install_method(
         .join(STANDALONE_PACKAGES_DIRNAME)
         .join(RELEASES_DIRNAME);
     if !release_dir.starts_with(releases_root.as_path()) {
+        #[cfg(not(target_os = "android"))]
         return None;
+        #[cfg(target_os = "android")]
+        if !termux::is_shared_cli(canonical_codex_home.as_path(), release_dir.as_path()) {
+            return None;
+        }
     }
 
     let resources_dir = release_dir.join(RESOURCES_DIRNAME);

@@ -116,6 +116,12 @@ New daemons use `CODEX_HOME/packages/app-server-daemon/current/bin/codex`
 (`codex.exe` on Windows). The package contains the executable and its helpers.
 Daemon-only installer updates leave the user's CLI command and shell setup alone.
 
+On Termux, published Android packages live in the daemon release directory.
+The standalone and daemon selectors can point to the same immutable revision.
+Bootstrap verifies and reuses that revision while holding the installer lock.
+The two selectors and their latest-channel markers remain independent. See
+[Termux shared packages](../../TERMUX.md#shared-packages-on-termux).
+
 Previously launched legacy daemons retain `CODEX_HOME/packages/standalone/current`,
 including its flat binary layout when present. Starts and scheduled updates keep
 using that location. An explicit production update prepares and validates a

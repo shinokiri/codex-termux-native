@@ -1709,7 +1709,7 @@ See the Codex keymap documentation for supported actions and examples."
             loop {
                 // A native notification must not wait for a draw or the dismissal of an overlay.
                 if tui.uses_termux_notifications() {
-                    app.chat_widget.maybe_post_pending_notification(tui);
+                    app.post_pending_chat_notification(tui);
                 }
                 if awaiting_first_chat && app.ready_for_migration_hint() {
                     awaiting_first_chat = false;

@@ -3,6 +3,8 @@
 //! WinGet sources are verified in their original layout before staging a canonical daemon package.
 
 use std::collections::BTreeMap;
+use std::io::BufRead;
+use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -244,19 +246,34 @@ async fn prepare_from_package(
     let stable = release_version.is_some();
     let releases = root.join("releases");
     std::fs::create_dir_all(&releases)?;
-    let stage = tempfile::Builder::new()
-        .prefix(".staging.")
-        .tempdir_in(&releases)?;
+    #[cfg(target_os = "android")]
+    let shared = termux::is_shared_release(source, &releases, release_version.as_deref())?;
+    #[cfg(not(target_os = "android"))]
+    let shared = false;
+    // The Termux CLI may already be the immutable release we want to select.
+    let stage = if shared {
+        None
+    } else {
+        Some(
+            tempfile::Builder::new()
+                .prefix(".staging.")
+                .tempdir_in(&releases)?,
+        )
+    };
+    let destination = stage.as_ref().map(tempfile::TempDir::path);
+    let prepared = destination.unwrap_or(source);
     let mut staged_digests = BTreeMap::new();
-    let digest = package_tree(source, Some(stage.path()), &mut staged_digests)?;
-    let staged_exe = if cfg!(target_os = "macos") && stage.path().join("CodexCLI.app").is_dir() {
+    let digest = package_tree(source, destination, &mut staged_digests)?;
+    let staged_exe = if cfg!(target_os = "macos") && prepared.join("CodexCLI.app").is_dir() {
         Path::new("CodexCLI.app/Contents/MacOS/codex")
     } else {
         Path::new(source_entrypoint)
     };
+    // A copied package must still match its source. For an in-place selection
+    // the fresh release digest below rechecks the same tree before activation.
     anyhow::ensure!(
-        package_tree(source, /*destination*/ None, &mut BTreeMap::new())? == digest
-            && std::fs::read(stage.path().join("codex-package.json"))? == manifest_bytes
+        (shared || package_tree(source, /*destination*/ None, &mut BTreeMap::new())? == digest)
+            && std::fs::read(prepared.join("codex-package.json"))? == manifest_bytes
             && staged_digests.get(staged_exe).map(blake3::Hash::as_bytes)
                 == Some(&running_identity.digest),
         "the CLI package changed while preparing the daemon or differs from the running executable"
@@ -264,6 +281,7 @@ async fn prepare_from_package(
     // Reverse the WinGet archive's root filenames only after verifying the copied
     // source. Hash the final tree for reuse, since it now differs from the source.
     let digest = if winget {
+        let stage = stage.as_ref().context("missing WinGet staging directory")?;
         std::fs::create_dir_all(stage.path().join("bin"))?;
         #[cfg(windows)]
         for (from, to) in [
@@ -304,14 +322,13 @@ async fn prepare_from_package(
     } else {
         digest
     };
-    validate_package(stage.path(), entrypoint)?;
-    let binary_version =
-        managed_install::managed_codex_version(&stage.path().join(entrypoint)).await?;
+    validate_package(prepared, entrypoint)?;
+    let binary_version = managed_install::managed_codex_version(&prepared.join(entrypoint)).await?;
     anyhow::ensure!(
         !stable || version == binary_version,
         "the CLI package version does not match its executable"
     );
-    let mut name = if mode == InstallMode::Missing
+    let mut name = if (mode == InstallMode::Missing || shared)
         && let Some(release_version) = release_version
     {
         format!("{release_version}-{target}")
@@ -381,6 +398,9 @@ async fn prepare_from_package(
             "an existing daemon release has different contents; refusing to overwrite it"
         );
     } else {
+        let stage = stage
+            .as_ref()
+            .context("the shared Termux package disappeared")?;
         #[cfg(unix)]
         if !stage.path().join("codex").exists() {
             std::os::unix::fs::symlink("bin/codex", stage.path().join("codex"))?;
@@ -544,11 +564,9 @@ fn package_tree(
             {
                 *digest
             } else {
-                let bytes = std::fs::read(&path)?;
-                let digest = blake3::hash(&bytes);
-                if let Some(destination) = destination {
-                    let target = destination.join(relative);
-                    std::fs::write(&target, bytes)?;
+                let target = destination.map(|dir| dir.join(relative));
+                let digest = hash_package_file(&path, target.as_deref())?;
+                if let Some(target) = target {
                     std::fs::set_permissions(target, metadata.permissions())?;
                 }
                 file_digests.insert(relative.to_path_buf(), digest);
@@ -564,6 +582,27 @@ fn package_tree(
         }
     }
     Ok(hasher.finalize().to_hex().to_string())
+}
+
+/// Some CLI binaries are hundreds of MiB. Hash the same chunks we write
+/// without allocating a buffer the size of the executable.
+fn hash_package_file(path: &Path, target: Option<&Path>) -> Result<blake3::Hash> {
+    let mut input = std::io::BufReader::with_capacity(64 * 1024, std::fs::File::open(path)?);
+    let mut output = target.map(std::fs::File::create).transpose()?;
+    let mut hasher = blake3::Hasher::new();
+    loop {
+        let chunk = input.fill_buf()?;
+        if chunk.is_empty() {
+            break;
+        }
+        hasher.update(chunk);
+        if let Some(file) = &mut output {
+            file.write_all(chunk)?;
+        }
+        let size = chunk.len();
+        input.consume(size);
+    }
+    Ok(hasher.finalize())
 }
 
 fn stable_version(value: &str) -> Option<semver::Version> {

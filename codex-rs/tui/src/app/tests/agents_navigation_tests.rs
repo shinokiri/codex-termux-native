@@ -16,6 +16,25 @@ pub(super) async fn start_agent_thread_pair(
 }
 
 #[tokio::test]
+async fn termux_tap_reveals_current_chat_under_command_center() -> Result<()> {
+    let (mut app, mut tui, mut server, mut events) = Box::pin(live_app()).await?;
+    enable_side_retention(&mut app)?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    let (root, _) = start_agent_thread_pair(&mut app, &mut server).await?;
+    drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+    app.chat_widget.apply_external_edit("unsent draft".into());
+    app.open_agents_overview(&server);
+    assert!(app.workspace_center_owns_input());
+    let event = AppEvent::OpenThreadLink { thread_id: root };
+    Box::pin(app.handle_event(&mut tui, &mut server, event)).await?;
+    assert!(!app.workspace_center_owns_input());
+    assert_eq!(app.current_displayed_thread_id(), Some(root));
+    assert_eq!(app.chat_widget.composer_text_with_pending(), "unsent draft");
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn passive_parent_receives_late_branch_headline_and_copy_feedback_once() -> Result<()> {
     use crate::bottom_pane::StatusLineItem;
     use crate::chatwidget::KeyEventAction::CopyLastResponse;

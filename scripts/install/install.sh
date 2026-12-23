@@ -28,9 +28,11 @@ BIN_DIR="${CODEX_INSTALL_DIR:-$HOME/.local/bin}"
 BIN_PATH="$BIN_DIR/codex"
 CODE_MODE_HOST_BIN_PATH="$BIN_DIR/codex-code-mode-host"
 CODEX_HOME_DIR="${CODEX_HOME:-$HOME/.codex}"
-STANDALONE_ROOT="$CODEX_HOME_DIR/packages/standalone"
+CLI_ROOT="$CODEX_HOME_DIR/packages/standalone"
+DAEMON_ROOT="$CODEX_HOME_DIR/packages/app-server-daemon"
+STANDALONE_ROOT="$CLI_ROOT"
 if [ "$DAEMON_ONLY" = "1" ]; then
-  STANDALONE_ROOT="$CODEX_HOME_DIR/packages/app-server-daemon"
+  STANDALONE_ROOT="$DAEMON_ROOT"
 fi
 RELEASES_DIR="$STANDALONE_ROOT/releases"
 CURRENT_LINK="$STANDALONE_ROOT/current"
@@ -45,6 +47,12 @@ AUTO_UPDATE_VERSION="$STANDALONE_ROOT/auto-update-version"
 LOCK_FILE="$STANDALONE_ROOT/install.lock"
 LOCK_DIR="$STANDALONE_ROOT/install.lock.d"
 LOCK_STALE_AFTER_SECS=600
+# Termux shares immutable releases, never the CLI and daemon selection links.
+# Use the daemon's lock for both installers, including the Rust package seeder.
+if [ "$IS_TERMUX" = "true" ]; then
+  LOCK_FILE="$DAEMON_ROOT/install.lock"
+  LOCK_DIR="$DAEMON_ROOT/install.lock.d"
+fi
 
 path_action="already"
 path_profile=""
@@ -127,7 +135,7 @@ Usage: install.sh [--release VERSION] [--prune-after-install] | --prune
            Keeps packages used by running processes. Does not download a release.
   --prune-after-install
            Termux only: install and verify, then remove unused old packages.
-           Stop old sessions and the daemon to allow complete cleanup.
+           Keeps the selected CLI, daemon and packages still in use.
 
 Environment:
   CODEX_RELEASE          Version to install; overridden by --release.
@@ -249,7 +257,8 @@ parse_release_metadata() {
   LC_ALL=C fold -b -w 4096 | LC_ALL=C awk '
     function finish_string(value) {
       if (object_depth == 1 &&
-          (key == "tag_name" || key == "version" || key == "target" || key == "entrypoint")) {
+          (key == "tag_name" || key == "version" || key == "release_version" ||
+           key == "target" || key == "entrypoint")) {
         print key "\t" value
       } else if (object_depth == asset_object_depth) {
         if (key == "name") {
@@ -744,6 +753,15 @@ mkdir_lock_is_stale() {
 }
 
 acquire_install_lock() {
+  if [ "$IS_TERMUX" = "true" ]; then
+    for root in "$CODEX_HOME_DIR/packages" "$CLI_ROOT" "$DAEMON_ROOT" "$CLI_ROOT/releases" "$DAEMON_ROOT/releases" "$LOCK_FILE"; do
+      if [ -L "$root" ]; then
+        echo "Refusing a symbolic link in the managed package path: $root" >&2
+        return 1
+      fi
+    done
+    mkdir -p "$DAEMON_ROOT"
+  fi
   mkdir -p "$STANDALONE_ROOT"
 
   if [ "$os" = "darwin" ] && command -v lockf >/dev/null 2>&1; then
@@ -783,6 +801,26 @@ release_install_lock() {
   fi
   lock_kind=""
 }
+
+path_present() {
+  [ -e "$1" ] || [ -L "$1" ]
+}
+
+# Mirror managed_install::package_root. Before migration, old updaters
+# require the CLI selector to stay inside standalone/releases.
+termux_legacy_daemon() (
+  state="$CODEX_HOME_DIR/app-server-daemon"
+  if path_present "$DAEMON_ROOT/current" || path_present "$state/daemon.pid" ||
+    path_present "$state/daemon-updater.pid"; then
+    return 1
+  fi
+  if path_present "$state/app-server.pid" || path_present "$state/app-server-updater.pid"; then
+    return 0
+  fi
+  path_present "$CLI_ROOT/current" &&
+    ! path_present "$state/daemon.stderr.log" && ! path_present "$state/daemon-updater.stderr.log" &&
+    { path_present "$state/app-server.stderr.log" || path_present "$state/app-server-updater.stderr.log"; }
+)
 
 cleanup_stale_install_artifacts() {
   mkdir -p "$RELEASES_DIR" "$STANDALONE_ROOT"
@@ -1064,35 +1102,74 @@ old_release_usage() (
   return 1
 )
 
-prune_installed_releases() {
-  # Old interactive sessions may still need their matching code-mode host.
-  # Updates prune only when requested, after verifying the selected executable.
-  if [ ! -L "$CURRENT_LINK" ] ||
-    ! releases_path="$(cd "$RELEASES_DIR" && pwd -P)" ||
-    ! current_path="$(cd "$CURRENT_LINK" && pwd -P)"; then
-    echo "Cannot prune without a current standalone installation." >&2
-    return 1
-  fi
-  if [ "$(dirname "$current_path")" != "$releases_path" ] ||
-    [ ! -f "$current_path/codex-package.json" ] ||
-    [ ! -x "$current_path/bin/codex" ] ||
-    [ ! -x "$current_path/bin/codex-code-mode-host" ]; then
-    echo "Current must point to a complete package inside $RELEASES_DIR." >&2
-    return 1
-  fi
-  case "$(basename "$current_path")" in
-    .staging.*)
-      echo "Current points to an unfinished installation; cannot prune." >&2
-      return 1
-      ;;
-  esac
+# The binary reports only the upstream version, which omits the Termux revision.
+termux_package_matches() (
+  for entry in "$1" "$1/bin" "$1"/bin/codex* "$1/codex-package.json" "$1/BUILD-INFO.json"; do
+    [ ! -L "$entry" ] || return 1
+  done
+  [ -f "$1/BUILD-INFO.json" ] && [ -f "$1/codex-package.json" ] &&
+    [ -x "$1/bin/codex" ] && [ -x "$1/bin/codex-code-mode-host" ] &&
+    [ "$(readlink "$1/codex")" = "bin/codex" ] || return 1
+  manifest="$(parse_release_metadata < "$1/codex-package.json")" || return 1
+  build="$(parse_release_metadata < "$1/BUILD-INFO.json")" || return 1
+  # Older packages put the packaging revision in the manifest as well.
+  printf '%s\n' "$manifest" | awk -F '\t' -v revision="$2" -v base="${2%%+termux.*}" '
+    $1 == "version" { version = $2 }
+    $1 == "target" { target = $2 }
+    $1 == "entrypoint" { entry = $2 }
+    END { exit !((version == base || version == revision) &&
+                 target == "aarch64-linux-android" && entry == "bin/codex") }
+  ' || return 1
+  [ "$(printf '%s\n' "$build" | awk -F '\t' '$1 == "release_version" {print $2}')" = "$2" ]
+)
 
+# A stopped or pinned server still needs its selection. A migration can
+# leave a deferred selection while the installer lock passes back to Rust.
+termux_selection() (
+  path_present "$1" || return 0
+  [ -L "$1" ] && path="$(cd -P "$1" && pwd)" || return 1
+  [ "${path%/*}" = "$daemon_releases" ] ||
+    { [ "$1" = "$CLI_ROOT/current" ] && [ "${path%/*}" = "$cli_releases" ]; } || return 1
+  [ -f "$path/codex-package.json" ] && [ -x "$path/bin/codex" ] &&
+    [ -x "$path/bin/codex-code-mode-host" ] || return 1
+  case "${path##*/}" in .*) return 1 ;; esac
+  printf '%s\n' "$path"
+)
+
+prune_installed_releases() (
+  package_root="$(cd -P "$CODEX_HOME_DIR/packages" && pwd)"
+  cli_releases="$package_root/standalone/releases"
+  daemon_releases="$package_root/app-server-daemon/releases"
+  if ! current_path="$(termux_selection "$CLI_ROOT/current")" || [ -z "$current_path" ] ||
+    ! daemon_path="$(termux_selection "$DAEMON_ROOT/current")" ||
+    ! pending_path="$(termux_selection "$DAEMON_ROOT/.migration-current")"; then
+    echo "Cannot prune with a missing CLI or an invalid package selection." >&2
+    exit 1
+  fi
   cleanup_stale_install_artifacts
-
+  for store in "$cli_releases" "$daemon_releases"; do
+    if [ -d "$store" ] && [ "$store" != "$RELEASES_DIR" ]; then
+      find "$store" -mindepth 1 -maxdepth 1 -name '.staging.*' -exec rm -rf {} +
+    fi
+  done
   prune_kept=0
-  for old_release in "$releases_path"/*; do
+  for old_release in "$cli_releases"/* "$daemon_releases"/*; do
     [ "$old_release" != "$current_path" ] || continue
     [ -d "$old_release" ] && [ ! -L "$old_release" ] || continue
+    if [ "$old_release" = "$daemon_path" ] || [ "$old_release" = "$pending_path" ]; then
+      step "Kept package selected by the background server: ${old_release##*/}"
+      continue
+    fi
+    # Only official, fully identified Android packages belong to the
+    # shared store. Keep local pins, foreign directories and broken releases.
+    if [ "${old_release%/*}" = "$daemon_releases" ]; then
+      name="${old_release##*/}"
+      revision="${name%-aarch64-linux-android}"
+      case "$revision" in '' | latest | *[!0-9a-z.+]*) continue ;; esac
+      [ "$name" != "$revision" ] &&
+        validate_version "$revision" 2>/dev/null &&
+        termux_package_matches "$old_release" "$revision" || continue
+    fi
     if [ ! -f "$old_release/codex-package.json" ]; then
       # Older standalone installs use the flat platform-npm layout.
       [ -x "$old_release/codex" ] &&
@@ -1115,11 +1192,11 @@ prune_installed_releases() {
   done
   if [ "$prune_kept" -gt 0 ]; then
     step "Kept $prune_kept old package(s) for running or uninspectable processes."
-    step "Finish old sessions, stop the daemon with 'codex app-server daemon stop', then rerun 'codex update --prune'."
+    step "Finish old sessions, then rerun 'codex update --prune'."
   else
-    step "Only the current installed package is retained."
+    step "Cleaned up unused Codex releases."
   fi
-}
+)
 
 replace_path_with_symlink() {
   link_path="$1"
@@ -1332,6 +1409,12 @@ install_package_release() {
   fi
   ln -sf "bin/codex" "$stage_release/codex"
 
+  # Never leave a broken, immutable shared release behind after a failed install.
+  if [ "$IS_TERMUX" = "true" ] &&
+    ! release_contents_match "$stage_release" "$resolved_version" "$vendor_target" package; then
+    echo "The downloaded Termux package does not match $resolved_version." >&2
+    return 1
+  fi
   if [ -e "$release_dir" ] || [ -L "$release_dir" ]; then
     rm -rf "$release_dir"
   fi
@@ -1366,14 +1449,16 @@ install_legacy_platform_npm_release() {
 }
 
 release_dir_is_complete() {
+  [ "${1##*/}" = "$2-$3" ] && release_contents_match "$@"
+}
+
+release_contents_match() (
   release_dir="$1"
   expected_version="$2"
   expected_target="$3"
   layout="$4"
 
-  [ -d "$release_dir" ] &&
-    [ "$(basename "$release_dir")" = "$expected_version-$expected_target" ] ||
-    return 1
+  [ -d "$release_dir" ] || return 1
 
   case "$layout" in
     package)
@@ -1402,6 +1487,7 @@ release_dir_is_complete() {
 
   case "$layout:$expected_target" in
     package:aarch64-linux-android)
+      termux_package_matches "$release_dir" "$expected_version" || return 1
       ;;
     package:*linux* | legacy-platform-npm:*linux*)
       [ -x "$release_dir/codex-resources/bwrap" ] || return 1
@@ -1413,7 +1499,7 @@ release_dir_is_complete() {
     return 0
   fi
   [ "$installed_version" = "$expected_version" ]
-}
+)
 
 update_current_link() {
   release_dir="$1"
@@ -1543,7 +1629,6 @@ require_command mktemp
 require_command tar
 resolve_release
 release_name="$resolved_version-$vendor_target"
-release_dir="$RELEASES_DIR/$release_name"
 current_version="$(current_installed_version)"
 display_version="$resolved_version"
 if [ "$IS_TERMUX" = "true" ]; then
@@ -1577,6 +1662,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 acquire_install_lock
+if [ "$IS_TERMUX" = "true" ] && [ "$DAEMON_ONLY" != "1" ] && ! termux_legacy_daemon; then
+  RELEASES_DIR="$DAEMON_ROOT/releases"
+fi
+release_dir="$RELEASES_DIR/$release_name"
 if [ "${CODEX_INSTALL_DEFER_SELECTION:-0}" = "1" ] &&
   { [ -e "$STANDALONE_ROOT/current" ] || [ -L "$STANDALONE_ROOT/current" ]; }; then
   echo "A dedicated daemon is already selected; retry the update." >&2
@@ -1637,7 +1726,7 @@ cleanup_stale_install_artifacts
 
 if ! release_dir_is_complete "$release_dir" "$resolved_version" "$vendor_target" "$install_layout"; then
   if [ -e "$release_dir" ] || [ -L "$release_dir" ]; then
-    if [ "$DAEMON_ONLY" = "1" ]; then
+    if [ "$DAEMON_ONLY" = "1" ] || [ "$RELEASES_DIR" = "$DAEMON_ROOT/releases" ]; then
       echo "Refusing to overwrite existing daemon release $release_dir." >&2
       exit 1
     fi
@@ -1663,10 +1752,10 @@ if ! release_dir_is_complete "$release_dir" "$resolved_version" "$vendor_target"
   else
     install_legacy_platform_npm_release "$release_dir" "$archive_path" "$vendor_target"
   fi
-fi
-if ! release_dir_is_complete "$release_dir" "$resolved_version" "$vendor_target" "$install_layout"; then
-  echo "Installed Codex command did not report expected version $resolved_version." >&2
-  exit 1
+  if ! release_dir_is_complete "$release_dir" "$resolved_version" "$vendor_target" "$install_layout"; then
+    echo "Installed Codex command did not report expected version $resolved_version." >&2
+    exit 1
+  fi
 fi
 if [ "$DAEMON_ONLY" = "1" ] && [ "${CODEX_INSTALL_DEFER_SELECTION:-0}" != "1" ]; then
   installed_codex="$release_dir/codex"

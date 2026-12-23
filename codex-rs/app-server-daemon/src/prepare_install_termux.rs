@@ -48,6 +48,22 @@ pub(crate) fn verify_migration_release(release: &Path, cli_version: &str) -> Res
     Ok(())
 }
 
+// Only a complete release already in this home's managed store can be
+// selected in place. A matching name outside that store is still a copy.
+pub(crate) fn is_shared_release(
+    source: &Path,
+    releases: &Path,
+    version: Option<&str>,
+) -> Result<bool> {
+    let Some(version) = version else {
+        return Ok(false);
+    };
+    let name = format!("{version}-aarch64-linux-android");
+    Ok(!releases.is_symlink()
+        && !releases.join(&name).is_symlink()
+        && source.canonicalize()? == releases.canonicalize()?.join(&name))
+}
+
 #[cfg(test)]
 #[path = "prepare_install_termux_tests.rs"]
 mod tests;
