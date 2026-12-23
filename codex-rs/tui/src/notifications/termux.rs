@@ -5,6 +5,7 @@ use crate::terminal_title::sanitize_terminal_title;
 use crate::text_formatting::truncate_text;
 use codex_protocol::ThreadId;
 use std::env;
+use std::ffi::OsString;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
@@ -63,6 +64,28 @@ fn preview(message: &str) -> String {
     truncate_text(&line, /*max_graphemes*/ 120)
 }
 
+// Termux:API broadcasts use am, which starts app_process. ART needs the
+// system image paths and class paths even when the shell environment is
+// otherwise cleared. Never copy shell startup hooks or API credentials.
+fn android_runtime_env(
+    lookup: impl Fn(&'static str) -> Option<OsString>,
+) -> impl Iterator<Item = (&'static str, OsString)> {
+    [
+        "ANDROID_ART_ROOT",
+        "ANDROID_DATA",
+        "ANDROID_I18N_ROOT",
+        "ANDROID_ROOT",
+        "ANDROID_RUNTIME_ROOT",
+        "ANDROID_TZDATA_ROOT",
+        "BOOTCLASSPATH",
+        "DEX2OATBOOTCLASSPATH",
+        "STANDALONE_SYSTEMSERVER_JARS",
+        "SYSTEMSERVERCLASSPATH",
+    ]
+    .into_iter()
+    .filter_map(move |key| lookup(key).map(|value| (key, value)))
+}
+
 async fn deliver(bin: &Path, id: &str, body: &str) -> io::Result<()> {
     // Bound the helper and its API subprocess together. Keep untrusted preview
     // text off the command line and out of shell evaluation.
@@ -72,6 +95,7 @@ async fn deliver(bin: &Path, id: &str, body: &str) -> io::Result<()> {
         .arg(bin.join("termux-notification"))
         .args(["--id", id, "--title", "Codex"])
         .env_clear()
+        .envs(android_runtime_env(env::var_os))
         .env("PATH", path)
         .env("LANG", "C.UTF-8")
         .stdin(Stdio::piped())
