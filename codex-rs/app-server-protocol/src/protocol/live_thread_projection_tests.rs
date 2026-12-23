@@ -46,6 +46,50 @@ fn snapshots_include_accumulated_agent_message_text() {
 }
 
 #[test]
+fn termux_steer_retires_only_abandoned_text_in_the_matching_turn() {
+    let mut state = started_state();
+    let saved = completed(agent_message("saved", "same prefix"));
+    let interrupted = started(agent_message("partial", "same prefix"));
+    let tool = started(command("live-command"));
+    let steer = completed(ThreadItemPayload::UserMessage {
+        id: "steer".into(),
+        client_id: None,
+        content: Vec::new(),
+    });
+    state.observe(&ServerNotification::ItemCompleted(saved.clone()));
+    state.observe(&ServerNotification::ItemStarted(interrupted.clone()));
+    state.observe(&ServerNotification::ItemStarted(tool.clone()));
+    let mut foreign = steer.clone();
+    foreign.turn_id = "other".into();
+    state.observe(&ServerNotification::ItemCompleted(foreign));
+    assert_eq!(state.in_progress_items(), [interrupted, tool.clone()]);
+
+    state.observe(&ServerNotification::ItemCompleted(steer.clone()));
+    assert_eq!(state.in_progress_items(), std::slice::from_ref(&tool));
+    assert_eq!(
+        state
+            .current_turn_snapshot(TurnItemsView::Full)
+            .unwrap()
+            .items,
+        [saved.item, tool.item.clone(), steer.item.clone()]
+    );
+    let next = started(agent_message("next", "same prefix"));
+    state.observe(&ServerNotification::ItemStarted(next.clone()));
+    state.observe(&ServerNotification::ItemCompleted(steer));
+    assert_eq!(state.in_progress_items(), [tool, next]);
+    // A real terminal event arriving late still owns its text.
+    let late = completed(agent_message("partial", "completed"));
+    state.observe(&ServerNotification::ItemCompleted(late.clone()));
+    assert!(
+        state
+            .current_turn_snapshot(TurnItemsView::Full)
+            .unwrap()
+            .items
+            .contains(&late.item)
+    );
+}
+
+#[test]
 fn command_output_snapshot_keeps_the_latest_twenty_thousand_characters() {
     let mut state = started_state();
     state.observe(&ServerNotification::ItemStarted(started(command(

@@ -279,6 +279,33 @@ impl LiveThreadProjection {
             .as_mut()
             .filter(|turn| turn.event_turn_id == turn_id)
         {
+            // An instant steer can stop an assistant stream without item/completed.
+            // The next accepted user item is a boundary in this turn. Do not
+            // re-announce abandoned text as a live response on every resume.
+            if cfg!(any(target_os = "android", test))
+                && completed
+                && matches!(item.payload, ThreadItemPayload::UserMessage { .. })
+                && turn
+                    .item(item.id())
+                    .is_none_or(|previous| previous.completed_at_ms.is_none())
+            {
+                let before = turn.turn.items.len();
+                turn.turn.items.retain(|previous| {
+                    previous.completed_at_ms.is_some()
+                        || previous.started_at_ms.is_none()
+                        || !matches!(
+                            previous.payload,
+                            ThreadItemPayload::AgentMessage {
+                                questions: None,
+                                delivery: None,
+                                ..
+                            }
+                        )
+                });
+                if turn.turn.items.len() != before {
+                    turn.item_index = TurnItemIndex::default();
+                }
+            }
             if completed && self.retention == ItemRetention::InProgressOnly {
                 turn.item_index.remove(&mut turn.turn.items, item.id());
             } else {
