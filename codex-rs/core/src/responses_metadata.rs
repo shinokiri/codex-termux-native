@@ -451,7 +451,7 @@ impl CodexResponsesMetadata {
     pub(crate) fn client_metadata(
         &self,
         originator: &str,
-        _include_internal: bool,
+        include_internal: bool,
     ) -> HashMap<String, String> {
         let mut client_metadata = HashMap::from([
             (
