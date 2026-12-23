@@ -384,10 +384,6 @@ fn restore_common(
     {
         first_error.get_or_insert(err);
     }
-    #[cfg(windows)]
-    if let Err(err) = windows_console::restore_input_mode() {
-        first_error.get_or_insert(err);
-    }
     let mut out = stdout().lock();
     if custom_terminal::STDOUT_CURSOR_STYLED.load(Ordering::Relaxed)
         && let Err(err) = crossterm::queue!(out, SetCursorStyle::DefaultUserShape)
@@ -454,6 +450,10 @@ pub(super) fn restore_after_exit_with_events(events: Option<&EventBroker>) -> Re
         TerminalHandoff::Restore,
     )
     .err();
+    #[cfg(windows)]
+    if let Err(err) = windows_console::restore_input_mode(/*handoff*/ None) {
+        first_error.get_or_insert(err);
+    }
     if let Err(err) = terminal_stderr::finish() {
         first_error.get_or_insert(err);
     }
@@ -1215,6 +1215,12 @@ impl Tui {
             }
             restore_keep_raw(TerminalHandoff::Restore)
         };
+        // Both screens share console input on Windows. Restore it once
+        // after the last screen transition, which can itself change the input mode.
+        #[cfg(windows)]
+        if let Err(err) = windows_console::restore_input_mode(Some(handoff)) {
+            tracing::warn!(%err, "failed to restore Windows console input");
+        }
         if let Err(err) = restore_result {
             tracing::warn!("failed to restore terminal modes before external program: {err}");
         }
@@ -1273,20 +1279,30 @@ impl Tui {
         output
     }
 
-    /// Emit a desktop notification now if the terminal is unfocused.
-    /// Returns true if a notification was posted.
-    pub fn notify(&mut self, message: impl AsRef<str>) -> bool {
-        let terminal_focused = self.is_terminal_focused();
-        if !should_emit_notification(self.notification_condition, terminal_focused) {
-            return false;
-        }
+    pub(crate) fn uses_termux_notifications(&self) -> bool {
+        matches!(
+            self.notification_backend,
+            Some(DesktopNotificationBackend::Termux(_))
+        )
+    }
 
+    /// Returns true if the backend accepted the notification.
+    pub(crate) fn notify(
+        &mut self,
+        message: &str,
+        thread_id: Option<codex_protocol::ThreadId>,
+    ) -> bool {
+        let terminal_focused = self.is_terminal_focused();
         let Some(backend) = self.notification_backend.as_mut() else {
             return false;
         };
+        if !should_emit_notification(self.notification_condition, terminal_focused)
+            && !backend.app_in_background()
+        {
+            return false;
+        }
 
-        let message = message.as_ref().to_string();
-        match backend.notify(&message) {
+        match backend.notify(message, thread_id) {
             Ok(()) => true,
             Err(err) => {
                 let method = backend.method();

@@ -102,6 +102,32 @@ The native update-command regression also covers empty and partial failed
 downloads: neither executes the installer, and both retain curl's exit status.
 The existing daemon tests run in the same job.
 
+## Android notifications and terminal title
+
+For native Android notifications, install the matching Termux:API app and the
+`termux-api` package in Termux. Allow Termux:API to post notifications. Add the
+following keys to the existing `[tui]` section in `~/.codex/config.toml`.
+
+```toml
+[tui]
+notifications = true
+notification_method = "termux"
+notification_condition = "always"
+```
+
+This is opt-in. Replies and questions include a short preview that may appear on
+the lock screen. Approval alerts omit commands and paths. Each thread updates
+its own notification. Review and answer requests inside Codex.
+
+Use `"always"` to receive alerts when working in another Termux session.
+With `"unfocused"`, Codex also checks the Android scheduling group when an
+event arrives. This best-effort hint varies by device and applies to the whole
+app. Unrecognized groups leave terminal focus handling unchanged.
+
+If Termux shows frequent title popups while another session is working, set
+`terminal_title = ["thread-name", "project-name"]` under `[tui]`. This keeps
+chat animations and removes the title spinner.
+
 ## Upstream 0.171.0 integration
 
 This release uses official `rust-v0.171.0`, including the default TUI workspace,

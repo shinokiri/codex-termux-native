@@ -455,6 +455,13 @@ impl ChatWidget {
 
     pub(crate) fn handle_request_permissions_now(&mut self, ev: PermissionsApprovalRequest) {
         self.flush_answer_stream_with_separator();
+        if self.local_settings.tui.notification_settings.method
+            == codex_config::types::NotificationMethod::Termux
+        {
+            self.notify(Notification::ExecApprovalRequested {
+                subject: "additional permissions".to_string(),
+            });
+        }
         self.push_approval_request(ApprovalRequest::Permissions(ev));
     }
 }

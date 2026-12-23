@@ -1,18 +1,22 @@
 mod bel;
 mod osc;
+mod termux;
 
 use std::io;
 
 use crate::terminal_capabilities::NotificationCapabilities;
 use bel::BelBackend;
 use codex_config::types::NotificationMethod;
+use codex_protocol::ThreadId;
 use osc::OscBackend;
 use osc::OscProtocol;
+use termux::TermuxBackend;
 
 #[derive(Debug)]
 pub enum DesktopNotificationBackend {
     Osc(OscBackend),
     Bel(BelBackend),
+    Termux(TermuxBackend),
 }
 
 impl DesktopNotificationBackend {
@@ -28,6 +32,7 @@ impl DesktopNotificationBackend {
             NotificationMethod::Osc9 => Self::Osc(OscBackend::new(OscProtocol::Osc9)),
             NotificationMethod::Osc777 => Self::Osc(OscBackend::new(OscProtocol::Osc777)),
             NotificationMethod::Bel => Self::Bel(BelBackend),
+            NotificationMethod::Termux => Self::Termux(TermuxBackend::default()),
         }
     }
 
@@ -38,13 +43,19 @@ impl DesktopNotificationBackend {
                 OscProtocol::Osc777 => NotificationMethod::Osc777,
             },
             DesktopNotificationBackend::Bel(_) => NotificationMethod::Bel,
+            DesktopNotificationBackend::Termux(_) => NotificationMethod::Termux,
         }
     }
 
-    pub fn notify(&mut self, message: &str) -> io::Result<()> {
+    pub(crate) fn app_in_background(&self) -> bool {
+        matches!(self, Self::Termux(_)) && termux::in_background()
+    }
+
+    pub fn notify(&mut self, message: &str, thread_id: Option<ThreadId>) -> io::Result<()> {
         match self {
             DesktopNotificationBackend::Osc(backend) => backend.notify(message),
             DesktopNotificationBackend::Bel(backend) => backend.notify(message),
+            DesktopNotificationBackend::Termux(backend) => backend.notify(message, thread_id),
         }
     }
 }
@@ -79,6 +90,7 @@ mod tests {
             NotificationMethod::Osc9,
             NotificationMethod::Osc777,
             NotificationMethod::Bel,
+            NotificationMethod::Termux,
         ] {
             assert_eq!(detect_backend(method).method(), method);
         }

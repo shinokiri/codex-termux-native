@@ -23,15 +23,15 @@ slow-timeout = { period = "1m", terminate-after = 2 }
 threads-required = "num-test-threads"
 
 [[profile.default.overrides]]
-# Match the exclusive Linux cases in tui/BUILD.bazel so other PTYs cannot consume the startup reply budget.
+# These PTY tests must reach reverse search while the startup color reply is still pending.
+# Keep competing tests out of that window, as in tui/BUILD.bazel.
+filter = 'package(codex-tui) & binary(=all) & test(::startup_idle_escape::)'
+threads-required = "num-test-threads"
+
+[[profile.default.overrides]]
+# The Linux paste case needs the same exclusive startup reply window.
 platform = 'cfg(target_os = "linux")'
-filter = '''
-    package(=codex-tui) & binary(=all) & (
-        test(=suite::focus_palette::startup_color_replay::startup_color_reply_consumed_inside_paste_does_not_delay_escape) |
-        test(=suite::focus_palette::startup_idle_escape::startup_color_reply_idle_escape_preserves_open_typing) |
-        test(=suite::focus_palette::startup_idle_escape::startup_color_reply_idle_escape_preserves_x_typing)
-    )
-'''
+filter = 'package(=codex-tui) & binary(=all) & test(=suite::focus_palette::startup_color_replay::startup_color_reply_consumed_inside_paste_does_not_delay_escape)'
 threads-required = "num-test-threads"
 
 [profile.default.junit]

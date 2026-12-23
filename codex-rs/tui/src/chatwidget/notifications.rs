@@ -21,7 +21,12 @@ impl ChatWidget {
 
     pub(crate) fn maybe_post_pending_notification(&mut self, tui: &mut crate::tui::Tui) {
         if let Some(notif) = self.pending_notification.take() {
-            tui.notify(notif.display());
+            let message = if tui.uses_termux_notifications() {
+                notif.termux_preview()
+            } else {
+                notif.display()
+            };
+            tui.notify(&message, self.thread_id());
         }
     }
 }
@@ -37,6 +42,22 @@ pub(crate) enum Notification {
 }
 
 impl Notification {
+    // The Android lock screen can expose notification text. Keep commands, paths
+    // and server names out of approval previews.
+    fn termux_preview(&self) -> String {
+        match self {
+            Self::AgentTurnComplete { .. } => format!("Reply ready · {}", self.display()),
+            Self::PlanModePrompt { title } | Self::AsyncQuestion { title } => {
+                format!("Question · {title}")
+            }
+            Self::ExecApprovalRequested { .. }
+            | Self::EditApprovalRequested { .. }
+            | Self::ElicitationRequested { .. } => {
+                "Approval needed · Review the request in Codex".to_string()
+            }
+        }
+    }
+
     pub(super) fn display(&self) -> String {
         match self {
             Notification::AgentTurnComplete { response } => {
@@ -132,3 +153,44 @@ impl Notification {
 }
 
 const AGENT_NOTIFICATION_PREVIEW_GRAPHEMES: usize = 200;
+
+#[cfg(test)]
+mod tests {
+    use super::Notification;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn termux_preview_covers_live_notifications_and_redacts_approvals() {
+        let reply = Notification::AgentTurnComplete {
+            response: "Tests\n passed".to_string(),
+        };
+        assert_eq!(reply.termux_preview(), "Reply ready · Tests passed");
+        for question in [
+            Notification::AsyncQuestion {
+                title: "继续吗？".into(),
+            },
+            Notification::PlanModePrompt {
+                title: "继续吗？".into(),
+            },
+        ] {
+            assert_eq!(question.termux_preview(), "Question · 继续吗？");
+        }
+        for request in [
+            Notification::ExecApprovalRequested {
+                subject: "private command".into(),
+            },
+            Notification::EditApprovalRequested {
+                cwd: "/".into(),
+                changes: vec!["private file".into()],
+            },
+            Notification::ElicitationRequested {
+                server_name: "private server".into(),
+            },
+        ] {
+            assert_eq!(
+                request.termux_preview(),
+                "Approval needed · Review the request in Codex"
+            );
+        }
+    }
+}

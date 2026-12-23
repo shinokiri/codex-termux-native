@@ -221,6 +221,9 @@ fn test_tui_notifications_custom_array() {
 fn test_tui_notification_method() {
     let settings = notification_settings("[tui]\nnotification_method = 'bel'");
     assert_eq!(settings.method, NotificationMethod::Bel);
+    let settings = notification_settings("[tui]\nnotification_method = 'termux'");
+    assert_eq!(settings.method, NotificationMethod::Termux);
+    assert_eq!(settings.method.to_string(), "termux");
 }
 
 #[test]
