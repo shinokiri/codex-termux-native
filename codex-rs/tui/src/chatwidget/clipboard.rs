@@ -204,14 +204,18 @@ impl ChatWidget {
             Ok(status) => status.message(label),
             Err(error) => format!("Copy failed: {error}"),
         };
-        if let Some(feedback) = feedback {
+        if feedback.is_some() || cfg!(target_os = "android") {
             let line = if result.is_err() {
                 message.red()
             } else {
                 message.dim()
             };
             let duration = Duration::from_secs(/*secs*/ 3);
-            let _ = feedback.send(Some((Instant::now() + duration, line.into())));
+            if let Some(feedback) = feedback {
+                let _ = feedback.send(Some((Instant::now() + duration, line.into())));
+            } else {
+                self.bottom_pane.show_footer_flash(line.into(), duration);
+            }
         } else if result.is_err() {
             self.add_error_message(message);
         } else {

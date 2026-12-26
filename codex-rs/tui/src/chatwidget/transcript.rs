@@ -154,6 +154,14 @@ impl TranscriptState {
             .map(|text| (self.response_order, text));
     }
 
+    pub(super) fn last_response_for_copy(&self) -> Option<&str> {
+        let visible = self.last_agent_markdown.as_deref()?;
+        Some(crate::clipboard_copy::response_text(
+            visible,
+            self.last_agent_source.as_deref(),
+        ))
+    }
+
     pub(super) fn reset_copy_history(&mut self) {
         self.last_agent_markdown = None;
         self.last_agent_source = None;

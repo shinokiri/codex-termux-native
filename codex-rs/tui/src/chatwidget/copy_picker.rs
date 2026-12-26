@@ -20,8 +20,7 @@ impl ChatWidget {
         let mut choices = Vec::new();
         if let Some(markdown) = self
             .transcript
-            .last_agent_markdown
-            .as_deref()
+            .last_response_for_copy()
             .filter(|markdown| !markdown.is_empty())
         {
             choices.push((

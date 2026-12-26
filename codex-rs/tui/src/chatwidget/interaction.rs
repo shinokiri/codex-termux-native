@@ -663,12 +663,17 @@ impl ChatWidget {
     /// Capture the last response for the app to copy before processing another key.
     pub(super) fn prepare_last_response_copy(&mut self) -> KeyEventAction {
         self.app_event_tx.send(AppEvent::FollowTranscript);
-        let action = match self.transcript.last_agent_markdown.as_deref() {
+        let action = match self.transcript.last_response_for_copy() {
             Some(markdown) if !markdown.is_empty() => {
                 KeyEventAction::CopyLastResponse(markdown.into())
             }
             _ => {
-                self.add_error_message("No agent response to copy".into());
+                let message = "No agent response to copy".to_string();
+                if cfg!(target_os = "android") {
+                    self.show_selection_copy_result(Err(message));
+                } else {
+                    self.add_error_message(message);
+                }
                 KeyEventAction::None
             }
         };

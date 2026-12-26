@@ -113,6 +113,30 @@ An older updater already running during the first upgrade still follows its
 original shutdown policy. Explicit updates, restarts and stops retain their
 usual behavior and can interrupt work.
 
+## Copying in Termux
+
+Use **Ctrl+O** to copy the last completed response as plain-text Markdown.
+Enter **`/copy`** to select the whole response or an individual block. In
+fullscreen mode use the arrow keys and Enter. In terminal scrollback mode
+choose an item in the picker. Esc cancels. Use the built-in command with
+slash commands enabled. A leading `!` runs a shell command in the conversation.
+
+In a local Termux window, install the matching Termux:API Android app and
+run `pkg install termux-api coreutils`. Keep Termux in the foreground to
+allow verification. Codex passes the text to `termux-clipboard-set` on stdin.
+After a successful write it checks the bytes with `termux-clipboard-get`.
+An unavailable read leaves delivery unconfirmed. A mismatch or write failure
+reports an error without a second write. When the helper cannot start, Codex
+can request an unconfirmed OSC 52 copy of up to 6,138 UTF-8 bytes. SSH and
+multiplexer sessions retain their existing terminal routing.
+
+Whole responses retain the original line endings and trailing whitespace
+when the source agrees with the visible Markdown. Hidden directives and
+follow-up prompts stay hidden. Copy feedback is transient. A recognized
+`/copy` skips composer recall and command ranking on Android. Neither action
+submits a turn or sends the copied text back to the model. Android and
+keyboard clipboard history are controlled separately.
+
 ## Android notifications and terminal title
 
 For native Android notifications, install the matching Termux:API app and the

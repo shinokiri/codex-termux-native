@@ -6,10 +6,8 @@ use crate::terminal_title::TitleEncoding;
 use crate::terminal_title::sanitize_terminal_title;
 use crate::text_formatting::truncate_text;
 use std::env;
-use std::ffi::OsString;
 use std::io;
 use std::path::Path;
-use std::path::PathBuf;
 use std::process::Stdio;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -33,11 +31,7 @@ impl TermuxBackend {
             return Err(io::Error::other("Termux notifications require Android"));
         }
         if self.sender.is_none() {
-            let prefix = env::var_os("PREFIX")
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-                .ok_or_else(|| io::Error::other("missing Termux PREFIX"))?;
-            let bin = prefix.join("bin");
+            let bin = crate::termux_api::bin()?;
             if !bin.join("termux-notification").is_file() || !bin.join("timeout").is_file() {
                 return Err(io::Error::other(
                     "install termux-api and coreutils in Termux",
@@ -107,40 +101,9 @@ fn preview(message: &str) -> String {
     truncate_text(&line, /*max_graphemes*/ 120)
 }
 
-// Termux:API broadcasts use am, which starts app_process. ART needs the
-// system image paths and class paths even when the shell environment is
-// otherwise cleared. Never copy shell startup hooks or API credentials.
-fn android_runtime_env(
-    lookup: impl Fn(&'static str) -> Option<OsString>,
-) -> impl Iterator<Item = (&'static str, OsString)> {
-    [
-        "ANDROID_ART_ROOT",
-        "ANDROID_DATA",
-        "ANDROID_I18N_ROOT",
-        "ANDROID_ROOT",
-        "ANDROID_RUNTIME_ROOT",
-        "ANDROID_TZDATA_ROOT",
-        "BOOTCLASSPATH",
-        "DEX2OATBOOTCLASSPATH",
-        "STANDALONE_SYSTEMSERVER_JARS",
-        "SYSTEMSERVERCLASSPATH",
-    ]
-    .into_iter()
-    .filter_map(move |key| lookup(key).map(|value| (key, value)))
-}
-
 fn api_command(bin: &Path) -> io::Result<Command> {
-    // Bound the helper and its API subprocess together.
-    let path = env::join_paths([bin, Path::new("/system/bin")]).map_err(io::Error::other)?;
-    let mut command = Command::new(bin.join("timeout"));
-    command
-        .args(["--kill-after=1s", "5s"])
-        .env_clear()
-        .envs(android_runtime_env(env::var_os))
-        .env("PATH", path)
-        .env("LANG", "C.UTF-8")
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
+    let mut command = Command::from(crate::termux_api::command(bin)?);
+    command.kill_on_drop(true);
     Ok(command)
 }
 

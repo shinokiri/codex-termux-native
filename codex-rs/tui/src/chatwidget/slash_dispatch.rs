@@ -4,6 +4,7 @@
 //! Up-arrow recall before returning an input result. This module owns the app-level
 //! dispatch step and records the staged entry once the command has been handled, so
 //! slash-command recall follows the same submitted-input rule as ordinary text.
+//! Android clipboard actions bypass both staging and command usage tracking.
 
 use super::*;
 use crate::app::WindowsSandboxHost;
@@ -297,7 +298,7 @@ impl ChatWidget {
         }
 
         // Bare /cd delegates to the inline argument dispatcher.
-        if cmd != SlashCommand::Cd {
+        if cmd != SlashCommand::Cd && !cmd.is_private_copy() {
             self.picker_usage_mut().record_command(cmd.command());
         }
         if source == SlashCommandDispatchSource::Live && cmd.requires_dispatch_validation() {

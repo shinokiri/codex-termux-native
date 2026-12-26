@@ -143,6 +143,7 @@
 //! Vim queries stay draft-local.
 //!
 //! Slash history is staged here and recorded after `ChatWidget` dispatches the command.
+//! Both typed and popup-selected `/copy` skip recall and command ranking on Android.
 //! [`slash_argument`] handles positional and named completions, popup keys, and restricted routing.
 //!
 //! # Question Draft Recovery
@@ -3577,7 +3578,7 @@ impl ChatComposer {
     /// commits the staged entry after dispatch so command recall follows the submitted text, not
     /// the command outcome.
     fn stage_slash_command_history(&mut self, command: &SlashCommandItem) {
-        if matches!(command, SlashCommandItem::Builtin(SlashCommand::Clear)) {
+        if matches!(command, SlashCommandItem::Builtin(cmd) if cmd.skips_recall()) {
             return;
         }
         self.stage_slash_command_history_text(self.draft.textarea.text().trim().to_string());
@@ -3588,7 +3589,7 @@ impl ChatComposer {
     /// Popup filtering text can be partial, so recording the selected command avoids recalling
     /// `/di` after the user actually accepted `/diff`.
     fn stage_selected_slash_command_history(&mut self, command: &CommandItem) {
-        if matches!(command, CommandItem::Builtin(SlashCommand::Clear)) {
+        if matches!(command, CommandItem::Builtin(cmd) if cmd.skips_recall()) {
             return;
         }
         self.stage_slash_command_history_text(format!("/{}", command.command()));

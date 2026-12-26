@@ -40,7 +40,8 @@ impl TranscriptView {
                         .map(ToString::to_string)
                         .collect::<Vec<_>>()
                         .join("\n");
-                    crate::markdown_render::followup_labels(&markdown).into_owned()
+                    let visible = crate::markdown_render::followup_labels(&markdown);
+                    crate::clipboard_copy::response_text(&visible, cell.copy_source()).to_owned()
                 } else {
                     cell.copy_source()?.to_owned()
                 };

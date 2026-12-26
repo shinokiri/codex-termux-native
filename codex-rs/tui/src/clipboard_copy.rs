@@ -1,6 +1,7 @@
 //! Clipboard copy backend for the TUI's `/copy` command and `Ctrl+O` hotkey.
 //!
 //! Local copying uses the native clipboard, or the Windows clipboard directly on WSL.
+//! Local Android sessions use Termux:API for plain text and verify delivery by reading it back.
 //! WSL sessions over SSH with a forwarded X11 display use the native clipboard instead.
 //! In tmux, Herdr, hc, and Rex, also forward to the terminal so clients that attach after Codex
 //! starts can receive copies. Over SSH, wrap OSC 52 for GNU screen when detected.
@@ -19,6 +20,8 @@
 //! Image paste lives in `clipboard_paste`.
 
 pub(crate) mod primary;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod termux;
 pub(crate) mod worker;
 mod wsl;
 
@@ -86,6 +89,24 @@ impl CopyStatus {
     }
 }
 
+/// Recover original line endings and trailing whitespace only when all visible content
+/// agrees. Never undo directive filtering or restore a hidden follow-up prompt.
+pub(crate) fn response_text<'a>(visible: &'a str, source: Option<&'a str>) -> &'a str {
+    if cfg!(target_os = "android") {
+        return original_response_text(visible, source);
+    }
+    visible
+}
+
+fn original_response_text<'a>(visible: &'a str, source: Option<&'a str>) -> &'a str {
+    if let Some(source) = source
+        && source.trim_end().lines().eq(visible.trim_end().lines())
+    {
+        return source;
+    }
+    visible
+}
+
 /// Copy text to the system clipboard.
 ///
 /// Outside VS Code dev containers, try native copying, then independently forward in tmux,
@@ -129,6 +150,13 @@ fn copy_to_clipboard(
     // Decide before propagating setup success or failure: either result could otherwise
     // start a native write or fallback long after the user abandoned this request.
     begin_delivery()?;
+    // Keep forwarded sessions on their existing client/terminal path.
+    #[cfg(target_os = "android")]
+    if environment.terminal_copy == ClipboardCopyMode::FallbackOsc52
+        && std::env::var_os("SSH_CLIENT").is_none()
+    {
+        return termux::copy(text, crate::termux_api::bin().ok().as_deref(), osc52);
+    }
     copy_to_clipboard_with(
         text,
         format,
@@ -371,6 +399,23 @@ mod tests {
     use super::copy_to_clipboard_with;
     use super::osc52_sequence;
     use super::write_osc52_to_writer;
+
+    #[test]
+    fn termux_response_recovers_whitespace_only_on_unchanged_content() {
+        let original = "**hi**  \r\n中文\t\r\n  \r\n";
+        assert_eq!(
+            super::original_response_text("**hi**  \n中文\t", Some(original)),
+            original
+        );
+        for source in [
+            None,
+            Some("hi ::git-push{cwd=\"/repo\"}\n"),
+            Some(":codex-followup[hi]{prompt=\"hidden\"}"),
+            Some("other message"),
+        ] {
+            assert_eq!(super::original_response_text("hi", source), "hi");
+        }
+    }
 
     fn remote_environment() -> CopyEnvironment {
         CopyEnvironment {

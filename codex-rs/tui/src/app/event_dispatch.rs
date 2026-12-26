@@ -731,7 +731,11 @@ impl App {
                 self.refresh_owned_transcript(tui)?;
                 let view = self.thread_views.current_mut();
                 if !view.transcript_view.begin_copy_mode(&view.transcript_cells, Some(guard)) {
-                    self.chat_widget.add_info_message("Nothing to copy".into(), /*hint*/ None);
+                    if cfg!(target_os = "android") {
+                        self.chat_widget.show_selection_copy_result(Err("Nothing to copy".into()));
+                    } else {
+                        self.chat_widget.add_info_message("Nothing to copy".into(), /*hint*/ None);
+                    }
                 }
                 tui.frame_requester().schedule_frame();
             }

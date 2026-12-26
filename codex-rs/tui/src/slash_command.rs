@@ -338,9 +338,17 @@ impl SlashCommand {
         }
     }
 
+    /// Treat Android clipboard gestures alike in recall and command ranking.
+    pub(crate) fn is_private_copy(self) -> bool {
+        cfg!(target_os = "android") && self == Self::Copy
+    }
+
+    pub(crate) fn skips_recall(self) -> bool {
+        self == Self::Clear || self.is_private_copy()
+    }
+
     fn is_visible(self) -> bool {
         match self {
-            SlashCommand::Copy => !cfg!(target_os = "android"),
             SlashCommand::App => cfg!(any(target_os = "macos", target_os = "windows")),
             SlashCommand::Voice => true,
             SlashCommand::Rollout | SlashCommand::TestApproval => cfg!(debug_assertions),

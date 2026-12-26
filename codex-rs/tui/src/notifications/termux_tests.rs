@@ -20,31 +20,6 @@ fn termux_previews_are_short_single_lines() {
 }
 
 #[test]
-fn termux_keeps_android_runtime_paths_without_shell_settings() {
-    let vars = android_runtime_env(|key| match key {
-        "ANDROID_DATA"
-        | "BOOTCLASSPATH"
-        | "DEX2OATBOOTCLASSPATH"
-        | "SYSTEMSERVERCLASSPATH"
-        | "BASH_ENV"
-        | "LD_PRELOAD"
-        | "OPENAI_API_KEY" => Some(key.into()),
-        _ => None,
-    })
-    .map(|(key, _)| key)
-    .collect::<Vec<_>>();
-    assert_eq!(
-        vars,
-        [
-            "ANDROID_DATA",
-            "BOOTCLASSPATH",
-            "DEX2OATBOOTCLASSPATH",
-            "SYSTEMSERVERCLASSPATH",
-        ]
-    );
-}
-
-#[test]
 fn termux_unknown_groups_do_not_override_focus() {
     for group in ["", "/", "/top-app\n", "/unknown"] {
         assert!(!background_group(group));
@@ -166,6 +141,7 @@ async fn termux_taps_open_only_their_original_conversation_once() -> io::Result<
     use crate::app_event::AppEvent;
     use crate::app_event_sender::AppEventSender;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
     use std::time::Duration;
     use tokio::net::UnixStream;
 
